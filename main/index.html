@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f6f8">
+<title>ESP32-S3 · 测距与灯光</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", sans-serif;
+    background: #f5f6f8;
+    color: #16181d;
+    padding: 20px 16px 40px;
+    max-width: 520px;
+    margin: 0 auto;
+    -webkit-font-smoothing: antialiased;
+  }
+  header { margin-bottom: 18px; }
+  h1 { font-size: 19px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; flex: none; transition: background .2s; }
+  .dot.off { background: #ef4444; }
+  .sub { font-size: 12.5px; color: #8b8f98; margin-top: 5px; margin-left: 17px; }
+
+  .banner {
+    background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;
+    padding: 11px 14px; border-radius: 10px; font-size: 13.5px;
+    margin-bottom: 12px; display: none;
+  }
+  .banner.show { display: block; }
+
+  /* 距离主卡 */
+  .dist-card {
+    background: #fff;
+    border-radius: 16px;
+    padding: 22px 18px 18px;
+    margin-bottom: 12px;
+    box-shadow: 0 1px 3px rgba(16,24,40,.06), 0 1px 2px rgba(16,24,40,.04);
+    text-align: center;
+  }
+  .dist-title { font-size: 12.5px; color: #8b8f98; letter-spacing: .04em; margin-bottom: 10px; }
+  .dist-main { display: flex; align-items: baseline; justify-content: center; gap: 6px; }
+  .dist-val {
+    font-size: 56px; font-weight: 600; line-height: 1;
+    font-variant-numeric: tabular-nums; letter-spacing: -0.03em;
+    transition: color .2s;
+  }
+  .dist-unit { font-size: 20px; font-weight: 500; color: #8b8f98; }
+  .dist-card.stale .dist-val { color: #ef4444; }
+  .dist-card.empty .dist-val { color: #c8ccd4; }
+  .dist-meta {
+    margin-top: 12px; font-size: 13px; color: #6b7280;
+    display: flex; justify-content: center; gap: 14px; flex-wrap: wrap;
+  }
+  .tag {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: #f1f2f4; border-radius: 20px; padding: 4px 11px;
+    font-size: 12px; color: #4b5563;
+  }
+  .tag.ok { background: #ecfdf5; color: #047857; }
+  .tag.warn { background: #fffbeb; color: #b45309; }
+  .tag.bad { background: #fef2f2; color: #b91c1c; }
+
+  .card {
+    background: #fff; border-radius: 14px; padding: 4px 16px;
+    margin-bottom: 12px;
+    box-shadow: 0 1px 3px rgba(16,24,40,.06), 0 1px 2px rgba(16,24,40,.04);
+  }
+  .row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 0; font-size: 14.5px; border-bottom: 1px solid #f1f2f4;
+  }
+  .row:last-child { border-bottom: none; }
+  .k { color: #6b7280; }
+  .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .lamp-card {
+    background: #fff; border-radius: 14px; padding: 18px 16px 16px;
+    margin-bottom: 12px; box-shadow: 0 1px 3px rgba(16,24,40,.06);
+    text-align: center;
+  }
+  .lamp {
+    width: 56px; height: 56px; border-radius: 50%;
+    margin: 0 auto 12px; background: #e8eaed;
+    box-shadow: inset 0 2px 6px rgba(0,0,0,.08);
+    transition: background .25s, box-shadow .25s;
+  }
+  .lamp.on-w { background: radial-gradient(circle at 35% 30%, #fff, #d8dde6); box-shadow: 0 0 24px rgba(255,255,255,.9), inset 0 0 10px rgba(0,0,0,.05); }
+  .lamp.on-r { background: radial-gradient(circle at 35% 30%, #ff8a8a, #e02424); box-shadow: 0 0 24px rgba(239,68,68,.6); }
+  .lamp.on-g { background: radial-gradient(circle at 35% 30%, #8ef0a8, #16a34a); box-shadow: 0 0 24px rgba(34,197,94,.6); }
+  .lamp.on-b { background: radial-gradient(circle at 35% 30%, #93b5ff, #1d4ed8); box-shadow: 0 0 24px rgba(37,99,235,.6); }
+  .lamp-label { font-size: 13px; color: #6b7280; font-weight: 500; margin-bottom: 12px; }
+
+  .colors { display: flex; justify-content: center; gap: 12px; margin-bottom: 14px; }
+  .sw {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 2px solid transparent; box-shadow: 0 1px 4px rgba(0,0,0,.12);
+    cursor: pointer; transition: transform .12s, border-color .15s;
+  }
+  .sw:active { transform: scale(.92); }
+  .sw.active { border-color: #2563eb; border-width: 3px; }
+  .sw.w { background: #fff; }
+  .sw.r { background: #e02424; }
+  .sw.g { background: #16a34a; }
+  .sw.b { background: #1d4ed8; }
+
+  .btn {
+    width: 100%; padding: 14px; border: none; border-radius: 12px;
+    font-size: 15px; font-weight: 600; font-family: inherit;
+    background: #2563eb; color: #fff; cursor: pointer;
+    transition: background .15s, transform .08s;
+  }
+  .btn:active { transform: scale(.985); }
+  .btn.off { background: #e8eaed; color: #3f4550; }
+
+  .foot { text-align: center; font-size: 11.5px; color: #a8adb7; margin-top: 20px; line-height: 1.7; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="dot" id="dot"></span>ESP32-S3 · 测距与灯光</h1>
+  <div class="sub">收放线机 · UWB EWM550 + WS2812</div>
+</header>
+
+<div class="banner" id="banner">与 ESP32 的连接中断，正在重试…</div>
+
+<div class="dist-card empty" id="distCard">
+  <div class="dist-title">UWB 距离</div>
+  <div class="dist-main">
+    <span class="dist-val" id="distVal">--</span>
+    <span class="dist-unit" id="distUnit">m</span>
+  </div>
+  <div class="dist-meta">
+    <span class="tag" id="tagState">等待数据</span>
+    <span class="tag" id="tagRaw">原始 --</span>
+    <span class="tag" id="tagSnr">SNR --</span>
+    <span class="tag" id="tagFrames">0 帧</span>
+  </div>
+</div>
+
+<div class="lamp-card">
+  <div class="lamp" id="lamp"></div>
+  <div class="lamp-label" id="lampLabel">灯已关闭</div>
+  <div class="colors">
+    <div class="sw w active" data-c="w" onclick="pick('w')"></div>
+    <div class="sw r" data-c="r" onclick="pick('r')"></div>
+    <div class="sw g" data-c="g" onclick="pick('g')"></div>
+    <div class="sw b" data-c="b" onclick="pick('b')"></div>
+  </div>
+  <button class="btn off" id="btn" onclick="toggle()">打开灯光</button>
+</div>
+
+<div class="card">
+  <div class="row"><span class="k">运行时间</span><span class="v" id="up">—</span></div>
+  <div class="row"><span class="k">空闲堆</span><span class="v" id="heap">—</span></div>
+  <div class="row"><span class="k">在线客户端</span><span class="v" id="cli">—</span></div>
+</div>
+
+<div class="foot">
+  ESP-IDF v5.5.6 · ESP32-S3<br>
+  http://192.168.4.1
+</div>
+
+<script>
+var st = { led: false, color: 'w', dist: -1 };
+var COLOR_NAME = { w: '白色', r: '红色', g: '绿色', b: '蓝色' };
+
+function fmtTime(ms) {
+  var s = Math.floor(ms / 1000);
+  var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  var out = '';
+  if (h > 0) out += h + ' 时 ';
+  if (h > 0 || m > 0) out += m + ' 分 ';
+  return out + sec + ' 秒';
+}
+
+function render(d) {
+  st = d;
+
+  /* ---- 距离 ---- */
+  var card = document.getElementById('distCard');
+  var val  = document.getElementById('distVal');
+  var unit = document.getElementById('distUnit');
+  var tState = document.getElementById('tagState');
+  var tSnr   = document.getElementById('tagSnr');
+  var tFrame = document.getElementById('tagFrames');
+
+  if (d.dist < 0) {
+    card.className = 'dist-card empty';
+    val.textContent = '--';
+    unit.textContent = 'm';
+    tState.textContent = '等待数据';
+    tState.className = 'tag';
+  } else {
+    card.className = 'dist-card';
+    if (d.dist >= 100) {
+      val.textContent = (d.dist / 100).toFixed(2);
+      unit.textContent = 'm';
+    } else {
+      val.textContent = d.dist;
+      unit.textContent = 'cm';
+    }
+
+    if (d.age > 3000) {
+      card.className = 'dist-card stale';
+      tState.textContent = '信号中断';
+      tState.className = 'tag bad';
+    } else if (d.age > 1000) {
+      tState.textContent = '延迟 ' + d.age + ' ms';
+      tState.className = 'tag warn';
+    } else {
+      tState.textContent = '实时';
+      tState.className = 'tag ok';
+    }
+  }
+
+  var tRaw = document.getElementById('tagRaw');
+  tRaw.textContent = (d.raw >= 0) ? ('原始 ' + d.raw + ' cm') : '原始 --';
+
+  tSnr.textContent = (d.dist >= 0 && d.snr !== undefined) ? ('SNR ' + d.snr + ' dB') : 'SNR --';
+  tSnr.className = 'tag' + (d.snr > 0 ? ' ok' : (d.snr < -5 ? ' bad' : ''));
+  tFrame.textContent = (d.frames || 0) + ' 帧';
+
+  /* ---- 灯 ---- */
+  var lamp = document.getElementById('lamp');
+  lamp.className = 'lamp' + (d.led ? ' on-' + d.color : '');
+  document.getElementById('lampLabel').textContent =
+    d.led ? '灯已打开 · ' + (COLOR_NAME[d.color] || d.color) : '灯已关闭';
+
+  var b = document.getElementById('btn');
+  b.textContent = d.led ? '关闭灯光' : '打开灯光';
+  b.className = d.led ? 'btn' : 'btn off';
+
+  var sws = document.querySelectorAll('.sw');
+  for (var i = 0; i < sws.length; i++) {
+    sws[i].classList.toggle('active', sws[i].dataset.c === d.color);
+  }
+
+  /* ---- 系统 ---- */
+  document.getElementById('up').textContent   = fmtTime(d.up);
+  document.getElementById('heap').textContent = (d.heap / 1024).toFixed(1) + ' KB';
+  document.getElementById('cli').textContent  = d.cli + ' 台';
+
+  document.getElementById('dot').className = 'dot';
+  document.getElementById('banner').className = 'banner';
+}
+
+function fail() {
+  document.getElementById('dot').className = 'dot off';
+  document.getElementById('banner').className = 'banner show';
+}
+
+function send(url) {
+  fetch(url, { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(render)
+    .catch(fail);
+}
+
+function toggle() { send('/api/led?on=' + (st.led ? 0 : 1)); }
+function pick(c)  { send('/api/led?c=' + c + '&on=1'); }
+
+function poll() { send('/api/state'); }
+
+poll();
+setInterval(poll, 500);
+</script>
+</body>
+</html>

@@ -33,6 +33,8 @@
 #include "nvs_flash.h"
 #include "driver/rmt_tx.h"
 #include "driver/uart.h"
+#include "app_config.h"
+#include "app_can.h"
 
 static const char *TAG = "WEB";
 
@@ -423,6 +425,14 @@ void app_main(void)
 
     led_init();
     led_selftest();
+
+    if (app_can_init(CAN_BAUD, CAN_LOOPBACK_DEFAULT) == ESP_OK) {
+#if CAN_SELFTEST_ON_BOOT
+        app_can_selftest(100);   /* 结果打到 CAN 通道；失败不阻断启动 */
+#endif
+    } else {
+        ESP_LOGE(TAG, "CAN init failed");
+    }
 
     uwb_init();
     /* UWB 解析放 core1，和 WiFi 隔开，跟 V2 的任务划分一致 */

@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "app_can.c" "app_cia402.c" "main.c"
+    SRCS "app_can.c" "app_cia402.c" "app_nvs.c" "app_neo.c" "main.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "index.html"
 )

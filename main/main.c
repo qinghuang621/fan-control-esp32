@@ -19,6 +19,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -35,6 +36,7 @@
 #include "driver/uart.h"
 #include "app_config.h"
 #include "app_can.h"
+#include "app_neo.h"
 
 static const char *TAG = "WEB";
 
@@ -298,9 +300,82 @@ static esp_err_t root_handler(httpd_req_t *req)
                            index_html_end - index_html_start);
 }
 
+/* 把 Neo 状态拼成 JSON 片段；yaw 做 ±180° 归一化，unknown 值输出 null */
+static void neo_json(char *out, size_t out_sz, const app_neo_state_t *n)
+{
+    bool online = n->link_up && n->has_pose && n->state != 0;
+    bool valid  = online && (n->flags & 0x01);
+
+    float yaw_deg = 0.0f;
+    if (n->has_pose) {
+        yaw_deg = (float)n->yaw_raw * 0.01f;
+        yaw_deg = fmodf(yaw_deg + 180.0f, 360.0f);
+        if (yaw_deg < 0.0f) {
+            yaw_deg += 360.0f;
+        }
+        yaw_deg -= 180.0f;
+    }
+
+    char conf_s[8];
+    if (n->confidence == 255) {
+        strcpy(conf_s, "null");
+    } else {
+        snprintf(conf_s, sizeof(conf_s), "%u", (unsigned)n->confidence);
+    }
+
+    char age_s[8];
+    if (n->age_ms == 65535) {
+        strcpy(age_s, "null");
+    } else {
+        snprintf(age_s, sizeof(age_s), "%u", (unsigned)n->age_ms);
+    }
+
+    snprintf(out, out_sz,
+             "\"neo\":{\"link\":%s,\"online\":%s,\"has_pose\":%s,\"has_status\":%s,"
+             "\"state\":%u,\"flags\":%u,\"valid\":%s,\"active\":%s,\"new_origin\":%s,"
+             "\"partial\":%s,\"axes_body\":%s,\"segment\":%u,"
+             "\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,"
+             "\"distance\":%.2f,\"meters\":%.2f,\"confidence\":%s,"
+             "\"vio_state\":%u,\"tracking\":%u,\"alarm\":%u,\"age_ms\":%s,"
+             "\"landmarks\":%u,\"lost\":%u,\"crc_err\":%u,\"frames\":%u}",
+             n->link_up ? "true" : "false",
+             online ? "true" : "false",
+             n->has_pose ? "true" : "false",
+             n->has_status ? "true" : "false",
+             (unsigned)n->state,
+             (unsigned)n->flags,
+             valid ? "true" : "false",
+             (n->flags & 0x02) ? "true" : "false",
+             (n->flags & 0x04) ? "true" : "false",
+             (n->flags & 0x08) ? "true" : "false",
+             (n->flags & 0x10) ? "true" : "false",
+             (unsigned)n->segment,
+             (double)n->x_cm / 100.0,
+             (double)n->y_cm / 100.0,
+             (double)n->z_cm / 100.0,
+             (double)yaw_deg,
+             (double)n->distance_cm / 100.0,
+             (double)n->meters_cm / 100.0,
+             conf_s,
+             (unsigned)n->vio_state,
+             (unsigned)n->tracking,
+             (unsigned)n->alarm,
+             age_s,
+             (unsigned)n->landmarks,
+             (unsigned)n->lost_frames,
+             (unsigned)n->crc_err,
+             (unsigned)n->frames_ok);
+}
+
 static esp_err_t state_handler(httpd_req_t *req)
 {
-    char buf[320];
+    /*
+     * static：httpd 任务栈默认 4096，buf+neo_js 就要 ~1.5K，
+     * 再叠 snprintf 的浮点格式化栈，放栈上会溢出（表现为网页反复断开）。
+     * httpd 是单任务顺序处理，static 安全。
+     */
+    static char buf[1024];
+    static char neo_js[640];
 
     wifi_sta_list_t sta;
     int client_num = 0;
@@ -316,10 +391,15 @@ static esp_err_t state_handler(httpd_req_t *req)
         age = (esp_timer_get_time() - s_uwb_last_us) / 1000;
     }
 
+    app_neo_state_t neo;
+    app_neo_get(&neo);
+    neo_json(neo_js, sizeof(neo_js), &neo);
+
     snprintf(buf, sizeof(buf),
              "{\"up\":%lld,\"heap\":%u,\"cli\":%d,"
              "\"led\":%s,\"color\":\"%c\","
-             "\"dist\":%d,\"raw\":%d,\"snr\":%d,\"age\":%lld,\"frames\":%u}",
+             "\"dist\":%d,\"raw\":%d,\"snr\":%d,\"age\":%lld,\"frames\":%u,"
+             "%s}",
              (long long)up_ms,
              (unsigned)esp_get_free_heap_size(),
              client_num,
@@ -329,7 +409,8 @@ static esp_err_t state_handler(httpd_req_t *req)
              s_uwb_dist_raw,
              s_uwb_snr_db,
              (long long)age,
-             (unsigned)s_uwb_frames);
+             (unsigned)s_uwb_frames,
+             neo_js);
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -437,6 +518,10 @@ void app_main(void)
     uwb_init();
     /* UWB 解析放 core1，和 WiFi 隔开，跟 V2 的任务划分一致 */
     xTaskCreatePinnedToCore(uwb_task, "uwb", 4096, NULL, 8, NULL, 1);
+
+    if (app_neo_init() != ESP_OK) {
+        ESP_LOGE(TAG, "Neo 数传 UART2 初始化失败");
+    }
 
     wifi_init_ap();
     start_webserver();

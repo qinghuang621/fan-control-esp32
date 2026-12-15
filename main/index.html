@@ -74,6 +74,10 @@
   .row:last-child { border-bottom: none; }
   .k { color: #6b7280; }
   .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .v.ok   { color: #047857; }
+  .v.warn { color: #b45309; }
+  .v.bad  { color: #b91c1c; }
+  .v.dim  { color: #c8ccd4; }
 
   .lamp-card {
     background: #fff; border-radius: 14px; padding: 18px 16px 16px;
@@ -150,6 +154,15 @@
     <div class="sw b" data-c="b" onclick="pick('b')"></div>
   </div>
   <button class="btn off" id="btn" onclick="toggle()">打开灯光</button>
+</div>
+
+<div class="card">
+  <div class="row"><span class="k">Neo 定位</span><span class="v" id="neoState">—</span></div>
+  <div class="row"><span class="k">位置 X / Y / Z</span><span class="v" id="neoPos">—</span></div>
+  <div class="row"><span class="k">朝向 yaw</span><span class="v" id="neoYaw">—</span></div>
+  <div class="row"><span class="k">距起点 / 行程</span><span class="v" id="neoDist">—</span></div>
+  <div class="row"><span class="k">VIO · 跟踪 · 环境点</span><span class="v" id="neoVio">—</span></div>
+  <div class="row"><span class="k">丢帧 / CRC 错</span><span class="v" id="neoErr">—</span></div>
 </div>
 
 <div class="card">
@@ -243,8 +256,66 @@ function render(d) {
   document.getElementById('heap').textContent = (d.heap / 1024).toFixed(1) + ' KB';
   document.getElementById('cli').textContent  = d.cli + ' 台';
 
+  neoRender(d);
+
   document.getElementById('dot').className = 'dot';
   document.getElementById('banner').className = 'banner';
+}
+
+var NEO_VIO = ['停止', '启动中', '运行', '停止中', '重启中', '未知'];
+var NEO_TRK = ['丢失', '初始化', '有效', '未知'];
+
+function neoRender(d) {
+  var n = d.neo || {};
+  var elS = document.getElementById('neoState');
+  var elP = document.getElementById('neoPos');
+  var elY = document.getElementById('neoYaw');
+  var elD = document.getElementById('neoDist');
+  var elV = document.getElementById('neoVio');
+  var elE = document.getElementById('neoErr');
+
+  if (!n.link) {
+    elS.textContent = '链路中断';
+    elS.className = 'v bad';
+  } else if (!n.online) {
+    elS.textContent = 'Neo 离线';
+    elS.className = 'v warn';
+  } else if (!n.valid) {
+    elS.textContent = '定位未就绪 (state ' + n.state + ')';
+    elS.className = 'v warn';
+  } else {
+    elS.textContent = '定位有效';
+    elS.className = 'v ok';
+  }
+
+  if (n.valid) {
+    elP.textContent = n.x.toFixed(2) + ' / ' + n.y.toFixed(2) + ' / ' + n.z.toFixed(2) + ' m';
+    elP.className = 'v';
+    elY.textContent = (n.yaw >= 0 ? '+' : '') + n.yaw.toFixed(1) + '°';
+    elY.className = 'v';
+    elD.textContent = n.distance.toFixed(2) + ' / ' + n.meters.toFixed(2) + ' m';
+    elD.className = 'v';
+  } else {
+    elP.textContent = '--';
+    elP.className = 'v dim';
+    elY.textContent = '--';
+    elY.className = 'v dim';
+    elD.textContent = '--';
+    elD.className = 'v dim';
+  }
+
+  if (n.link) {
+    elV.textContent = (NEO_VIO[n.vio_state] || ('#' + n.vio_state)) + ' · ' +
+                      (NEO_TRK[n.tracking] || ('#' + n.tracking)) + ' · ' +
+                      (n.landmarks || 0) + ' 点';
+    elV.className = 'v';
+  } else {
+    elV.textContent = '--';
+    elV.className = 'v dim';
+  }
+
+  elE.textContent = (n.lost || 0) + ' / ' + (n.crc_err || 0);
+  elE.className = 'v';
 }
 
 function fail() {

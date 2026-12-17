@@ -71,7 +71,7 @@ static void led_init(void)
     };
     ESP_ERROR_CHECK(rmt_new_tx_channel(&tx_cfg, &s_led_chan));
 
-    rmt_copy_encoder_config_t copy_cfg = { 0 };
+    rmt_copy_encoder_config_t copy_cfg = {};   /* IDF 5.x 该结构体为空，写 {0} 会报 excess elements */
     ESP_ERROR_CHECK(rmt_new_copy_encoder(&copy_cfg, &s_led_enc));
 
     ESP_ERROR_CHECK(rmt_enable(s_led_chan));

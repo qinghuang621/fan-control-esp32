@@ -17,11 +17,11 @@
     margin: 0 auto;
     -webkit-font-smoothing: antialiased;
   }
-  header { margin-bottom: 18px; }
-  h1 { font-size: 19px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  header { margin-bottom: 20px; }
+  h1 { font-size: 20px; font-weight: 650; display: flex; align-items: center; gap: 9px; letter-spacing: -.02em; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; flex: none; transition: background .2s; }
   .dot.off { background: #ef4444; }
-  .sub { font-size: 12.5px; color: #8b8f98; margin-top: 5px; margin-left: 17px; }
+  .sub { font-size: 12.5px; color: #8b8f98; margin-top: 6px; margin-left: 18px; }
 
   .banner {
     background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;
@@ -34,29 +34,37 @@
   .dist-card {
     background: #fff;
     border-radius: 16px;
-    padding: 22px 18px 18px;
+    padding: 18px;
     margin-bottom: 12px;
-    box-shadow: 0 1px 3px rgba(16,24,40,.06), 0 1px 2px rgba(16,24,40,.04);
-    text-align: center;
+    border: 1px solid #e9ebef;
+    box-shadow: 0 2px 8px rgba(16,24,40,.035);
+    text-align: left;
   }
-  .dist-title { font-size: 12.5px; color: #8b8f98; letter-spacing: .04em; margin-bottom: 10px; }
-  .dist-main { display: flex; align-items: baseline; justify-content: center; gap: 6px; }
+  .telemetry-card { padding: 18px 18px 8px; }
+  .telemetry-section { min-width: 0; }
+  .section-title {
+    font-size: 12px; line-height: 1.2; font-weight: 700;
+    color: #8b929e; letter-spacing: .055em; margin-bottom: 10px;
+  }
+  .telemetry-divider { border-top: 1px solid #edf0f3; margin: 4px 0 14px; }
+  .dist-title { display: none; }
+  .dist-main { display: flex; align-items: baseline; justify-content: flex-start; gap: 7px; }
   .dist-val {
-    font-size: 56px; font-weight: 600; line-height: 1;
+    font-size: 48px; font-weight: 650; line-height: 1.05;
     font-variant-numeric: tabular-nums; letter-spacing: -0.03em;
     transition: color .2s;
   }
-  .dist-unit { font-size: 20px; font-weight: 500; color: #8b8f98; }
+  .dist-unit { font-size: 17px; font-weight: 600; color: #8b8f98; }
   .dist-card.stale .dist-val { color: #ef4444; }
   .dist-card.empty .dist-val { color: #c8ccd4; }
   .dist-meta {
-    margin-top: 12px; font-size: 13px; color: #6b7280;
-    display: flex; justify-content: center; gap: 14px; flex-wrap: wrap;
+    margin-top: 10px; font-size: 12px; color: #6b7280;
+    display: flex; justify-content: flex-start; gap: 7px; flex-wrap: wrap;
   }
   .tag {
     display: inline-flex; align-items: center; gap: 5px;
-    background: #f1f2f4; border-radius: 20px; padding: 4px 11px;
-    font-size: 12px; color: #4b5563;
+    background: #f3f5f7; border-radius: 7px; padding: 4px 8px;
+    font-size: 11.5px; color: #4b5563;
   }
   .tag.ok { background: #ecfdf5; color: #047857; }
   .tag.warn { background: #fffbeb; color: #b45309; }
@@ -65,15 +73,16 @@
   .card {
     background: #fff; border-radius: 14px; padding: 4px 16px;
     margin-bottom: 12px;
-    box-shadow: 0 1px 3px rgba(16,24,40,.06), 0 1px 2px rgba(16,24,40,.04);
+    border: 1px solid #e9ebef;
+    box-shadow: 0 2px 8px rgba(16,24,40,.035);
   }
   .row {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 14px 0; font-size: 14.5px; border-bottom: 1px solid #f1f2f4;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 12px 0; font-size: 13.5px; border-bottom: 1px solid #f1f2f4;
   }
   .row:last-child { border-bottom: none; }
   .k { color: #6b7280; }
-  .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .v { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; max-width: 68%; overflow-wrap: anywhere; }
   .v.ok   { color: #047857; }
   .v.warn { color: #b45309; }
   .v.bad  { color: #b91c1c; }
@@ -81,7 +90,8 @@
 
   .lamp-card {
     background: #fff; border-radius: 14px; padding: 18px 16px 16px;
-    margin-bottom: 12px; box-shadow: 0 1px 3px rgba(16,24,40,.06);
+    margin: 18px 0 12px; border: 1px solid #e9ebef;
+    box-shadow: 0 2px 8px rgba(16,24,40,.035);
     text-align: center;
   }
   .lamp {
@@ -130,18 +140,43 @@
 
 <div class="banner" id="banner">与 ESP32 的连接中断，正在重试…</div>
 
-<div class="dist-card empty" id="distCard">
-  <div class="dist-title">UWB 距离</div>
-  <div class="dist-main">
-    <span class="dist-val" id="distVal">--</span>
-    <span class="dist-unit" id="distUnit">m</span>
-  </div>
-  <div class="dist-meta">
-    <span class="tag" id="tagState">等待数据</span>
-    <span class="tag" id="tagRaw">原始 --</span>
-    <span class="tag" id="tagSnr">SNR --</span>
-    <span class="tag" id="tagFrames">0 帧</span>
-  </div>
+<div class="card telemetry-card" id="telemetryCard">
+  <section class="telemetry-section">
+    <div class="section-title">UWB 测距</div>
+    <div class="dist-card empty" id="distCard">
+      <div class="dist-title">UWB 距离</div>
+      <div class="dist-main">
+        <span class="dist-val" id="distVal">--</span>
+        <span class="dist-unit" id="distUnit">m</span>
+      </div>
+      <div class="dist-meta">
+        <span class="tag" id="tagState">等待数据</span>
+        <span class="tag" id="tagRaw">原始 --</span>
+        <span class="tag" id="tagSnr">SNR --</span>
+        <span class="tag" id="tagFrames">0 帧</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="telemetry-divider"></div>
+
+  <section class="telemetry-section">
+    <div class="section-title">Neo 定位</div>
+    <div class="neo-rows">
+      <div class="row"><span class="k">定位状态</span><span class="v" id="neoState">—</span></div>
+      <div class="row"><span class="k">位置 X / Y / Z</span><span class="v" id="neoPos">—</span></div>
+      <div class="row"><span class="k">朝向 yaw</span><span class="v" id="neoYaw">—</span></div>
+      <div class="row"><span class="k">距起点 / 行程</span><span class="v" id="neoDist">—</span></div>
+      <div class="row"><span class="k">VIO · 跟踪 · 环境点</span><span class="v" id="neoVio">—</span></div>
+      <div class="row"><span class="k">丢帧 / CRC 错</span><span class="v" id="neoErr">—</span></div>
+    </div>
+  </section>
+</div>
+
+<div class="card">
+  <div class="row"><span class="k">运行时间</span><span class="v" id="up">—</span></div>
+  <div class="row"><span class="k">空闲堆</span><span class="v" id="heap">—</span></div>
+  <div class="row"><span class="k">在线客户端</span><span class="v" id="cli">—</span></div>
 </div>
 
 <div class="lamp-card">
@@ -154,21 +189,6 @@
     <div class="sw b" data-c="b" onclick="pick('b')"></div>
   </div>
   <button class="btn off" id="btn" onclick="toggle()">打开灯光</button>
-</div>
-
-<div class="card">
-  <div class="row"><span class="k">Neo 定位</span><span class="v" id="neoState">—</span></div>
-  <div class="row"><span class="k">位置 X / Y / Z</span><span class="v" id="neoPos">—</span></div>
-  <div class="row"><span class="k">朝向 yaw</span><span class="v" id="neoYaw">—</span></div>
-  <div class="row"><span class="k">距起点 / 行程</span><span class="v" id="neoDist">—</span></div>
-  <div class="row"><span class="k">VIO · 跟踪 · 环境点</span><span class="v" id="neoVio">—</span></div>
-  <div class="row"><span class="k">丢帧 / CRC 错</span><span class="v" id="neoErr">—</span></div>
-</div>
-
-<div class="card">
-  <div class="row"><span class="k">运行时间</span><span class="v" id="up">—</span></div>
-  <div class="row"><span class="k">空闲堆</span><span class="v" id="heap">—</span></div>
-  <div class="row"><span class="k">在线客户端</span><span class="v" id="cli">—</span></div>
 </div>
 
 <div class="foot">

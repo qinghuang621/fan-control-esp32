@@ -290,6 +290,10 @@ static void uwb_task(void *arg)
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
 
+/* 站点图标（EMBED_FILES 嵌入的二进制，不是文本） */
+extern const uint8_t favicon_ico_start[] asm("_binary_favicon_ico_start");
+extern const uint8_t favicon_ico_end[]   asm("_binary_favicon_ico_end");
+
 /* ---------------- HTTP 处理函数 ---------------- */
 
 static esp_err_t root_handler(httpd_req_t *req)
@@ -436,8 +440,20 @@ static esp_err_t led_handler(httpd_req_t *req)
     return state_handler(req);
 }
 
+/* 浏览器会自动请求 /favicon.ico；返回内嵌图标，顺带消掉 httpd 的 404 警告 */
+static esp_err_t favicon_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "image/x-icon");
+    httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=86400");
+    return httpd_resp_send(req, (const char *)favicon_ico_start,
+                           favicon_ico_end - favicon_ico_start);
+}
+
 static const httpd_uri_t uri_root = {
     .uri = "/", .method = HTTP_GET, .handler = root_handler,
+};
+static const httpd_uri_t uri_favicon = {
+    .uri = "/favicon.ico", .method = HTTP_GET, .handler = favicon_handler,
 };
 static const httpd_uri_t uri_state = {
     .uri = "/api/state", .method = HTTP_GET, .handler = state_handler,
@@ -489,6 +505,7 @@ static void start_webserver(void)
     httpd_register_uri_handler(server, &uri_root);
     httpd_register_uri_handler(server, &uri_state);
     httpd_register_uri_handler(server, &uri_led);
+    httpd_register_uri_handler(server, &uri_favicon);
 
     ESP_LOGI(TAG, "HTTP server on port %d", cfg.server_port);
 }

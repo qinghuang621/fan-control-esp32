@@ -9,7 +9,7 @@
 #include "app_uwb.h"
 #include "app_web.h"
 
-static const char *TAG = "WEB";
+static const char *TAG = "APP";
 
 void app_main(void)
 {

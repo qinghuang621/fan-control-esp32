@@ -7,7 +7,7 @@
 #include "app_config.h"
 #include "app_led.h"
 
-static const char *TAG = "WEB";
+static const char *TAG = "LED";
 static rmt_channel_handle_t s_led_chan = NULL;
 static rmt_encoder_handle_t s_led_enc = NULL;
 static rmt_symbol_word_t s_led_sym[24];

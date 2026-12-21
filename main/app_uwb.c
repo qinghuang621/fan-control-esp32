@@ -8,7 +8,7 @@
 #include "app_config.h"
 #include "app_uwb.h"
 
-static const char *TAG = "WEB";
+static const char *TAG = "UWB";
 static volatile int s_uwb_dist_raw = -1;
 static volatile int s_uwb_dist_cm = -1;
 static int s_med_buf[UWB_MEDIAN_WIN];
@@ -60,7 +60,7 @@ static void uwb_parse_line(const char *s)
     if (UWB_PRINT_MS == 0 ||
         (s_uwb_last_us - s_last_print_us) >= (int64_t)UWB_PRINT_MS * 1000) {
         s_last_print_us = s_uwb_last_us;
-        ESP_LOGI("UWB", "raw %3d cm -> %3d cm  |  SNR %d dB  |  #%u",
+        ESP_LOGI(TAG, "raw %3d cm -> %3d cm  |  SNR %d dB  |  #%u",
                  d, s_uwb_dist_cm, snr, (unsigned)s_uwb_frames);
     }
 }

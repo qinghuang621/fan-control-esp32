@@ -15,3 +15,32 @@
 #define NEO_BAUD                9600
 /* 1 = 上电喂文档里的样例帧自测解析器（不需要数传模块到位） */
 #define NEO_SELFTEST_ON_BOOT    1
+
+#define NEO_UART_PORT           UART_NUM_2
+
+/* 板载 WS2812 */
+#define LED_GPIO                38
+#define LED_RES_HZ              10000000
+#define LED_T0H_TICKS           3
+#define LED_T0L_TICKS           9
+#define LED_T1H_TICKS           9
+#define LED_T1L_TICKS           3
+#define LED_MEM_BLOCK_SYMBOLS   48
+#define LED_TRANS_QUEUE_DEPTH   4
+
+/* UWB 串口 */
+#define UWB_UART_PORT           UART_NUM_1
+#define UWB_TX_GPIO             5
+#define UWB_RX_GPIO             4
+#define UWB_BAUD                921600
+#define UWB_RX_BUFFER_SIZE      2048
+#define UWB_READ_BUFFER_SIZE    256
+#define UWB_LINE_MAX            128
+#define UWB_PRINT_MS            200
+#define UWB_MEDIAN_WIN          5
+
+/* WiFi AP */
+#define AP_SSID                 "ESP32-FanCtrl"
+#define AP_PASS                 "12345678"
+#define AP_MAX_CONNECTION       4
+#define AP_CHANNEL              1

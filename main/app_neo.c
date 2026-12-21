@@ -12,7 +12,6 @@
 
 static const char *TAG = "NEO";
 
-#define NEO_UART_PORT       UART_NUM_2
 #define NEO_BUF_MAX         512
 #define NEO_LINK_TIMEOUT_US 1000000LL      /* 超过 1s 没完整帧 = 链路中断 */
 

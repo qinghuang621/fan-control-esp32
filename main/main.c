@@ -24,10 +24,7 @@ void app_main(void)
     app_led_init();
     app_led_selftest();
 
-    if (app_can_init(CAN_BAUD, CAN_LOOPBACK_DEFAULT) == ESP_OK) {
-#if CAN_SELFTEST_ON_BOOT
-        app_can_selftest(100);   /* 结果打到 CAN 通道；失败不阻断启动 */
-#endif
+    if (app_can_init(CAN_BAUD) == ESP_OK) {
         app_canopen_start(CAN_NODE_ID);
     } else {
         ESP_LOGE(TAG, "CAN init failed");

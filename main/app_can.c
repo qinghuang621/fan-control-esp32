@@ -9,7 +9,6 @@
 static const char *TAG = "CAN";
 
 static uint32_t s_rx_count;
-static bool     s_loopback;
 static bool     s_installed;
 
 /*
@@ -52,7 +51,7 @@ static bool pick_timing(uint32_t baud, can_sample_point_t sp, twai_timing_config
     }
 }
 
-esp_err_t app_can_init_sp(uint32_t baud, bool loopback, can_sample_point_t sp)
+esp_err_t app_can_init_sp(uint32_t baud, can_sample_point_t sp)
 {
     if (s_installed) {
         ESP_LOGW(TAG, "already installed, uninstall first");
@@ -65,19 +64,10 @@ esp_err_t app_can_init_sp(uint32_t baud, bool loopback, can_sample_point_t sp)
         return ESP_ERR_INVALID_ARG;
     }
 
-    /*
-     * loopback 时 RX 必须映射到 TX 同一个 GPIO（TX=RX=GPIO8）。
-     * ESP32 的 TWAI 没有独立的"内部回环"开关——官方 test_twai_loop_back.c
-     * 的做法就是 TX/RX 传同一个 gpio_num，由 GPIO 矩阵把输出回喂输入。
-     * 接上收发器切 NORMAL 时，RX 才用 PIN_CAN_RX。
-     */
-    const int rx_gpio = loopback ? PIN_CAN_TX : PIN_CAN_RX;
     twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT(
-        PIN_CAN_TX, rx_gpio,
-        loopback ? TWAI_MODE_NO_ACK : TWAI_MODE_NORMAL);
+        PIN_CAN_TX, PIN_CAN_RX, TWAI_MODE_NORMAL);
     twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
-    s_loopback  = loopback;
     s_rx_count  = 0;
 
     esp_err_t err = twai_driver_install(&general, &timing, &filter);
@@ -94,19 +84,18 @@ esp_err_t app_can_init_sp(uint32_t baud, bool loopback, can_sample_point_t sp)
     }
 
     s_installed = true;
-    ESP_LOGI(TAG, "TWAI %u bps  mode=%s  sp=%s  TX=GPIO%d RX=GPIO%d",
-             baud, loopback ? "LOOPBACK(NO_ACK)" : "NORMAL",
-             sp == CAN_SP_875 ? "87.5%" : "80%",
-             PIN_CAN_TX, rx_gpio);
+    ESP_LOGI(TAG, "TWAI %u bps  mode=NORMAL  sp=%s  TX=GPIO%d RX=GPIO%d",
+             baud, sp == CAN_SP_875 ? "87.5%" : "80%",
+             PIN_CAN_TX, PIN_CAN_RX);
     return ESP_OK;
 }
 
-esp_err_t app_can_init(uint32_t baud, bool loopback)
+esp_err_t app_can_init(uint32_t baud)
 {
 #if CAN_SAMPLE_POINT_875
-    return app_can_init_sp(baud, loopback, CAN_SP_875);
+    return app_can_init_sp(baud, CAN_SP_875);
 #else
-    return app_can_init_sp(baud, loopback, CAN_SP_80);
+    return app_can_init_sp(baud, CAN_SP_80);
 #endif
 }
 
@@ -137,7 +126,6 @@ esp_err_t app_can_send(const can_frame_t *frame)
         .data_length_code = frame->dlc,
         .extd             = 0,
         .rtr              = 0,
-        .self             = s_loopback ? 1 : 0,   /* self-test 模式下必须置 1，帧才会进 RX FIFO */
     };
     for (uint8_t i = 0; i < frame->dlc; i++) {
         message.data[i] = frame->data[i];
@@ -179,47 +167,4 @@ uint32_t app_can_error_count(void)
 uint32_t app_can_rx_count(void)
 {
     return s_rx_count;
-}
-
-/* 一次 loopback 自测：发 n 帧、逐帧校验回环内容，返回成功帧数 */
-uint32_t app_can_selftest(uint32_t n)
-{
-    uint32_t matched = 0;
-
-    for (uint32_t i = 0; i < n; i++) {
-        can_frame_t tx = {
-            .id   = 0x180 + CAN_NODE_ID,
-            .dlc  = 8,
-        };
-        for (uint8_t j = 0; j < tx.dlc; j++) {
-            tx.data[j] = (uint8_t)(i + j);
-        }
-
-        if (app_can_send(&tx) != ESP_OK) {
-            continue;
-        }
-
-        can_frame_t rx = {0};
-        if (!app_can_receive(&rx, 20)) {   /* 20ms 足够，失败不要死等 */
-            continue;
-        }
-        if (rx.id != tx.id || rx.dlc != tx.dlc) {
-            continue;
-        }
-
-        bool payload_ok = true;
-        for (uint8_t j = 0; j < tx.dlc; j++) {
-            if (rx.data[j] != tx.data[j]) {
-                payload_ok = false;
-                break;
-            }
-        }
-        if (payload_ok) {
-            matched++;
-        }
-    }
-
-    ESP_LOGI(TAG, "selftest: %u/%u frames  bus_err=%u",
-             matched, n, app_can_error_count());
-    return matched;
 }

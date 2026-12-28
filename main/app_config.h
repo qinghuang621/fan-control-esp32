@@ -8,7 +8,6 @@
 #define PIN_CAN_RX              9
 #define CAN_BAUD                500000
 #define CAN_NODE_ID             127     /* 实测本机驱动器节点号 127（不是默认 1） */
-#define CAN_LOOPBACK_DEFAULT    0       /* 1 = loopback 自发自收（无收发器时用）；接硬件后改 0 */
 
 /* 1 = 87.5%（CiA 301 推荐，实测本机驱动器用这个）；0 = 80%（ESP-IDF 默认，本机收不到） */
 #define CAN_SAMPLE_POINT_875    1
@@ -27,9 +26,6 @@
  * 改成每次上电由 ESP32 写一遍，结果可预期。
  */
 #define CAN_MAX_CURRENT_MA      11000
-
-/* 上电是否跑一次 CAN loopback 自测。normal 模式下没有 ACK 会失败，保持 0 */
-#define CAN_SELFTEST_ON_BOOT    0
 
 /* ---- Neo 数传（E32-433T30D 接收端 TTL，接 UART2） ---- */
 #define PIN_NEO_RX              17      /* E32 TXD -> ESP32 RX */

@@ -12,9 +12,37 @@ static uint32_t s_rx_count;
 static bool     s_loopback;
 static bool     s_installed;
 
-/* 按波特率选 timing 配置。不支持的就明确拒绝，不静默降级 */
-static bool pick_timing(uint32_t baud, twai_timing_config_t *out)
+/*
+ * 按波特率和采样点选 timing。
+ * 87.5% 用 16 个时间量子、80% 直接取 IDF 的默认宏。
+ * 不支持的就明确拒绝，不静默降级。
+ */
+static bool pick_timing(uint32_t baud, can_sample_point_t sp, twai_timing_config_t *out)
 {
+    if (sp == CAN_SP_875) {
+        /*
+         * 80MHz / brp = 位时钟，再除以每位的 tq 数。
+         * 采样点 = (1 + tseg_1) / (1 + tseg_1 + tseg_2) = 87.5%
+         * 1M 用 8 个 tq（20 个 tq 时 brp=5 会被 HAL 判为非法，实测 ESP_ERR_INVALID_ARG）
+         */
+        twai_timing_config_t t = {
+            .brp             = 0,
+            .tseg_1          = 0,
+            .tseg_2          = 0,
+            .sjw             = 1,
+            .triple_sampling = false,
+        };
+        switch (baud) {
+            case 1000000: t.brp = 10; t.tseg_1 = 6;  t.tseg_2 = 1; break;  /* 8MHz / 8tq  */
+            case 500000:  t.brp = 10; t.tseg_1 = 13; t.tseg_2 = 2; break;  /* 8MHz / 16tq */
+            case 250000:  t.brp = 20; t.tseg_1 = 13; t.tseg_2 = 2; break;  /* 4MHz / 16tq */
+            case 125000:  t.brp = 40; t.tseg_1 = 13; t.tseg_2 = 2; break;  /* 2MHz / 16tq */
+            default:      return false;
+        }
+        *out = t;
+        return true;
+    }
+
     switch (baud) {
         case 1000000: *out = (twai_timing_config_t)TWAI_TIMING_CONFIG_1MBITS();   return true;
         case 500000:  *out = (twai_timing_config_t)TWAI_TIMING_CONFIG_500KBITS(); return true;
@@ -24,7 +52,7 @@ static bool pick_timing(uint32_t baud, twai_timing_config_t *out)
     }
 }
 
-esp_err_t app_can_init(uint32_t baud, bool loopback)
+esp_err_t app_can_init_sp(uint32_t baud, bool loopback, can_sample_point_t sp)
 {
     if (s_installed) {
         ESP_LOGW(TAG, "already installed, uninstall first");
@@ -32,7 +60,7 @@ esp_err_t app_can_init(uint32_t baud, bool loopback)
     }
 
     twai_timing_config_t timing;
-    if (!pick_timing(baud, &timing)) {
+    if (!pick_timing(baud, sp, &timing)) {
         ESP_LOGE(TAG, "unsupported baud %u (125k/250k/500k/1M)", baud);
         return ESP_ERR_INVALID_ARG;
     }
@@ -66,10 +94,20 @@ esp_err_t app_can_init(uint32_t baud, bool loopback)
     }
 
     s_installed = true;
-    ESP_LOGI(TAG, "TWAI %u bps  mode=%s  TX=GPIO%d RX=GPIO%d",
+    ESP_LOGI(TAG, "TWAI %u bps  mode=%s  sp=%s  TX=GPIO%d RX=GPIO%d",
              baud, loopback ? "LOOPBACK(NO_ACK)" : "NORMAL",
+             sp == CAN_SP_875 ? "87.5%" : "80%",
              PIN_CAN_TX, rx_gpio);
     return ESP_OK;
+}
+
+esp_err_t app_can_init(uint32_t baud, bool loopback)
+{
+#if CAN_SAMPLE_POINT_875
+    return app_can_init_sp(baud, loopback, CAN_SP_875);
+#else
+    return app_can_init_sp(baud, loopback, CAN_SP_80);
+#endif
 }
 
 esp_err_t app_can_uninstall(void)

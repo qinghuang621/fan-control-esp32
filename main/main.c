@@ -4,6 +4,7 @@
 #include "nvs_flash.h"
 #include "app_config.h"
 #include "app_can.h"
+#include "app_canopen.h"
 #include "app_neo.h"
 #include "app_led.h"
 #include "app_uwb.h"
@@ -27,6 +28,7 @@ void app_main(void)
 #if CAN_SELFTEST_ON_BOOT
         app_can_selftest(100);   /* 结果打到 CAN 通道；失败不阻断启动 */
 #endif
+        app_canopen_start(CAN_NODE_ID);
     } else {
         ESP_LOGE(TAG, "CAN init failed");
     }

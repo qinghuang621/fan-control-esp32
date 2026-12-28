@@ -76,6 +76,8 @@
     border: 1px solid #e9ebef;
     box-shadow: 0 2px 8px rgba(16,24,40,.035);
   }
+  .can-card { padding: 14px 16px 4px; }
+
   .row {
     display: flex; justify-content: space-between; align-items: center; gap: 12px;
     padding: 12px 0; font-size: 13.5px; border-bottom: 1px solid #f1f2f4;
@@ -128,6 +130,18 @@
   .btn:active { transform: scale(.985); }
   .btn.off { background: #e8eaed; color: #3f4550; }
 
+  .btn-row { display: flex; gap: 10px; padding: 12px 0 14px; }
+  .btn-row .btn { padding: 12px; font-size: 14px; }
+
+  .obj-row { display: flex; align-items: center; gap: 8px; padding: 0 0 14px; }
+  .obj-row input {
+    width: 82px; padding: 9px 10px; font-size: 13px; font-family: inherit;
+    border: 1px solid #dfe2e7; border-radius: 9px; color: #16181d;
+    background: #fff; text-transform: uppercase;
+  }
+  .obj-row .btn { width: auto; padding: 9px 16px; font-size: 13px; border-radius: 9px; }
+  .obj-row .v { flex: 1; font-size: 12.5px; }
+
   .foot { text-align: center; font-size: 11.5px; color: #a8adb7; margin-top: 20px; line-height: 1.7; }
 </style>
 </head>
@@ -173,6 +187,32 @@
   </section>
 </div>
 
+<div class="card can-card">
+  <div class="section-title">驱动器 · CANopen</div>
+  <div class="row"><span class="k">状态</span><span class="v" id="canState">—</span></div>
+  <div class="row"><span class="k">编码器位置</span><span class="v" id="canPos">—</span></div>
+  <div class="row"><span class="k">速度 / 电流</span><span class="v" id="canVel">—</span></div>
+  <div class="row"><span class="k">母线 / 额定电流</span><span class="v" id="canPwr">—</span></div>
+  <div class="row"><span class="k">转矩 实际/额定</span><span class="v" id="canTq">—</span></div>
+  <div class="row"><span class="k">故障码 · 通讯</span><span class="v" id="canErr">—</span></div>
+  <div class="obj-row">
+    <input id="objIdx" value="6073" inputmode="text" aria-label="对象索引">
+    <input id="objSet" value="10400" inputmode="numeric" aria-label="写入值">
+    <button class="btn off" onclick="readObj()">读</button>
+    <button class="btn off" onclick="writeObj()">写</button>
+  </div>
+  <div class="obj-row"><span class="v" id="objVal">—</span></div>
+  <div class="btn-row">
+    <button class="btn off" onclick="scanVendor()">扫描厂商区</button>
+    <button class="btn off" onclick="readErr()">读故障历史</button>
+  </div>
+  <div class="obj-row"><span class="v" id="scanOut">—</span></div>
+  <div class="btn-row">
+    <button class="btn" id="btnEnable" onclick="canCmd('enable')">使能</button>
+    <button class="btn off" id="btnDisable" onclick="canCmd('disable')">失能</button>
+  </div>
+</div>
+
 <div class="card">
   <div class="row"><span class="k">运行时间</span><span class="v" id="up">—</span></div>
   <div class="row"><span class="k">空闲堆</span><span class="v" id="heap">—</span></div>
@@ -193,7 +233,8 @@
 
 <div class="foot">
   ESP-IDF v5.5.6 · ESP32-S3<br>
-  http://192.168.4.1
+  http://192.168.4.1<br>
+  <span id="ipLine"></span>
 </div>
 
 <script>
@@ -275,6 +316,7 @@ function render(d) {
   document.getElementById('up').textContent   = fmtTime(d.up);
   document.getElementById('heap').textContent = (d.heap / 1024).toFixed(1) + ' KB';
   document.getElementById('cli').textContent  = d.cli + ' 台';
+  document.getElementById('ipLine').textContent = d.ip ? ('STA http://' + d.ip) : '';
 
   neoRender(d);
 
@@ -355,8 +397,215 @@ function pick(c)  { send('/api/led?c=' + c + '&on=1'); }
 
 function poll() { send('/api/state'); }
 
+/* ---------- 驱动器状态 ---------- */
+function fmtHex(v, digits) {
+  var s = ((v >>> 0)).toString(16).toUpperCase();
+  while (s.length < digits) s = '0' + s;
+  return s;
+}
+
+function canRender(d) {
+  var elS = document.getElementById('canState');
+  var elP = document.getElementById('canPos');
+  var elV = document.getElementById('canVel');
+  var elE = document.getElementById('canErr');
+  var elW = document.getElementById('canPwr');
+  var elT = document.getElementById('canTq');
+  var name = d.state || 'Unknown';
+
+  if (!d.online) {
+    elS.textContent = '离线';
+    elS.className = 'v bad';
+    elP.textContent = '--';
+    elP.className = 'v dim';
+    elV.textContent = '--';
+    elV.className = 'v dim';
+    elW.textContent = '--';
+    elW.className = 'v dim';
+    elT.textContent = '--';
+    elT.className = 'v dim';
+  } else {
+    if (name === 'Fault' || name === 'FaultReaction') {
+      elS.className = 'v bad';
+    } else if (name === 'OperationEnabled') {
+      elS.className = 'v ok';
+    } else {
+      elS.className = 'v warn';
+    }
+    elS.textContent = name + ' · 0x' + fmtHex(d.sw, 4);
+
+    elP.textContent = String(d.pos);
+    elP.className = 'v';
+    elV.textContent = d.vel + ' / ' + d.cur;
+    elV.className = 'v';
+
+    /* 母线电压多为 mV、额定电流多为 mA，超过 1000 就换算 */
+    var vbus = d.vbus || 0, irat = d.i_rated || 0;
+    elW.textContent = (vbus > 1000 ? (vbus / 1000).toFixed(1) + ' V' : vbus + '') +
+                      ' / ' +
+                      (irat > 1000 ? (irat / 1000).toFixed(1) + ' A' : irat + '');
+    elW.className = 'v';
+
+    /* 0x6077 单位 0.1% 额定；0x6076 单位 mN·m */
+    elT.textContent = ((d.tq || 0) / 10).toFixed(1) + ' % / ' +
+                      ((d.tq_rated || 0) / 1000).toFixed(2) + ' N·m';
+    elT.className = 'v';
+  }
+
+  elE.textContent = '0x' + fmtHex(d.ec, 4) +
+                    ' · 收 ' + d.ok + ' 丢 ' + d.err +
+                    (d.age >= 0 ? ' · ' + d.age + 'ms' : '');
+  elE.className = 'v' + (d.ec ? ' bad' : '');
+}
+
+function pollCan() {
+  fetch('/api/can', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(canRender)
+    .catch(function () {});
+}
+
+/* 扫描厂商对象区 0x2000~0x21FF（只读），结果轮询同一个接口 */
+function scanShow(d) {
+  var out = document.getElementById('scanOut');
+  if (d.running) {
+    out.textContent = '扫描中… 0x' + (d.progress || 0).toString(16).toUpperCase() +
+                      '，已命中 ' + d.count;
+    out.className = 'v';
+    setTimeout(scanPoll, 1200);
+  } else if (d.count > 0) {
+    var parts = [];
+    var n = Math.min(d.hits.length, 12);
+    for (var i = 0; i < n; i++) {
+      parts.push(d.hits[i].i + '=' + d.hits[i].v);
+    }
+    out.textContent = '命中 ' + d.count + ' 个：' + parts.join('  ') +
+                      (d.count > n ? '  …' : '');
+    out.className = 'v ok';
+  } else {
+    out.textContent = '该区没有可读对象（或不支持）';
+    out.className = 'v warn';
+  }
+}
+
+function scanPoll() {
+  fetch('/api/can/scan', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(scanShow)
+    .catch(function () {
+      var out = document.getElementById('scanOut');
+      out.textContent = '扫描请求失败';
+      out.className = 'v bad';
+    });
+}
+
+function scanVendor() {
+  var out = document.getElementById('scanOut');
+  out.textContent = '启动扫描…';
+  out.className = 'v';
+  fetch('/api/can/scan?restart=1', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(scanShow)
+    .catch(function () {
+      out.textContent = '扫描请求失败';
+      out.className = 'v bad';
+    });
+}
+
+function readErr() {
+  var out = document.getElementById('scanOut');
+  out.textContent = '读取中…';
+  out.className = 'v';
+  fetch('/api/can/err', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d.count === 0) {
+        out.textContent = '没有历史故障';
+        out.className = 'v ok';
+      } else if (d.count > 0) {
+        out.textContent = '历史故障 ' + d.count + ' 条：' + d.codes.join('  ');
+        out.className = 'v warn';
+      } else {
+        out.textContent = '0x1003 读不到（驱动器可能不支持历史故障）';
+        out.className = 'v warn';
+      }
+    })
+    .catch(function () {
+      out.textContent = '读取失败';
+      out.className = 'v bad';
+    });
+}
+
+function canCmd(c) {  fetch('/api/can/cmd?do=' + c, { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      canRender(d);
+      setTimeout(pollCan, 1500);   /* 使能序列要跑一两秒，稍后再刷新一次 */
+    })
+    .catch(function () {});
+}
+
+/* 只读对象浏览器：输入十六进制索引，读回原值 */
+function objIdxVal() {
+  var elIn = document.getElementById('objIdx');
+  return (elIn.value || '6502').replace(/^0x/i, '');
+}
+
+function readObj() {
+  var elOut = document.getElementById('objVal');
+  elOut.textContent = '读取中…';
+  elOut.className = 'v';
+  fetch('/api/can/obj?idx=' + encodeURIComponent(objIdxVal()), { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d.ok) {
+        elOut.textContent = d.idx + ' = ' + d.value + '  (' + d.hex + ')';
+        elOut.className = 'v';
+      } else {
+        elOut.textContent = d.idx + ' 读取失败';
+        elOut.className = 'v bad';
+      }
+    })
+    .catch(function () {
+      elOut.textContent = '请求失败';
+      elOut.className = 'v bad';
+    });
+}
+
+/* 写对象：只允许白名单里的对象 */
+function writeObj() {
+  var elOut = document.getElementById('objVal');
+  var v = (document.getElementById('objSet').value || '').trim();
+  if (!v) { elOut.textContent = '请填写入值'; elOut.className = 'v bad'; return; }
+  elOut.textContent = '写入中…';
+  elOut.className = 'v';
+  fetch('/api/can/set?idx=' + encodeURIComponent(objIdxVal()) + '&val=' + encodeURIComponent(v),
+        { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d.allowed) {
+        elOut.textContent = d.idx + ' 不在白名单，拒绝写入';
+        elOut.className = 'v bad';
+      } else if (d.ok) {
+        elOut.textContent = d.idx + ' 写入成功：' + d.before + ' → ' + d.after;
+        elOut.className = 'v ok';
+      } else {
+        elOut.textContent = d.idx + ' 写入失败（读回 ' + d.after + '）';
+        elOut.className = 'v bad';
+      }
+      setTimeout(pollCan, 600);
+    })
+    .catch(function () {
+      elOut.textContent = '请求失败';
+      elOut.className = 'v bad';
+    });
+}
+
 poll();
 setInterval(poll, 500);
+pollCan();
+setInterval(pollCan, 400);
+scanPoll();          /* 页面刷新后把上次的扫描结果取回来 */
 </script>
 </body>
 </html>

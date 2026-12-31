@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f5f6f8">
-<title>ESP32-S3 · 测距与灯光</title>
+<meta name="theme-color" content="#f4f5f7">
+<title>收放线机控制</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
                  "Microsoft YaHei", sans-serif;
-    background: #f5f6f8;
+    background: #f4f5f7;
     color: #16181d;
-    padding: 20px 16px 40px;
-    max-width: 520px;
+    padding: 18px 14px 40px;
+    max-width: 540px;
     margin: 0 auto;
     -webkit-font-smoothing: antialiased;
   }
-  header { margin-bottom: 20px; }
+  header { margin-bottom: 16px; }
   h1 { font-size: 20px; font-weight: 650; display: flex; align-items: center; gap: 9px; letter-spacing: -.02em; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; flex: none; transition: background .2s; }
   .dot.off { background: #ef4444; }
@@ -25,42 +25,112 @@
 
   .banner {
     background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;
-    padding: 11px 14px; border-radius: 10px; font-size: 13.5px;
+    padding: 11px 14px; border-radius: 12px; font-size: 13px;
     margin-bottom: 12px; display: none;
   }
   .banner.show { display: block; }
 
-  /* 距离主卡 */
-  .dist-card {
-    background: #fff;
-    border-radius: 16px;
-    padding: 18px;
-    margin-bottom: 12px;
-    border: 1px solid #e9ebef;
-    box-shadow: 0 2px 8px rgba(16,24,40,.035);
-    text-align: left;
+  .card {
+    background: #fff; border-radius: 16px; padding: 16px;
+    margin-bottom: 12px; border: 1px solid #e9ebef;
+    box-shadow: 0 2px 10px rgba(16,24,40,.035);
   }
-  .telemetry-card { padding: 18px 18px 8px; }
-  .telemetry-section { min-width: 0; }
-  .section-title {
-    font-size: 12px; line-height: 1.2; font-weight: 700;
-    color: #8b929e; letter-spacing: .055em; margin-bottom: 10px;
+  .section-title { font-size: 12px; line-height: 1.2; font-weight: 700; color: #8b929e; letter-spacing: .055em; }
+
+  /* 顶部控制模式 */
+  .mode-card { padding: 14px 16px; }
+  .mode-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .mode-info .section-title { margin-bottom: 5px; }
+  .mode-desc { font-size: 12.5px; color: #7a808c; }
+  .seg { display: inline-flex; background: #eef0f3; border-radius: 11px; padding: 3px; gap: 2px; flex: none; }
+  .seg button {
+    border: none; background: transparent; padding: 8px 15px; border-radius: 8px;
+    font-size: 13.5px; font-weight: 600; color: #5b6472; font-family: inherit; cursor: pointer;
   }
-  .telemetry-divider { border-top: 1px solid #edf0f3; margin: 4px 0 14px; }
-  .dist-title { display: none; }
-  .dist-main { display: flex; align-items: baseline; justify-content: flex-start; gap: 7px; }
+  .seg button.active { background: #fff; color: #16181d; box-shadow: 0 1px 4px rgba(16,24,40,.12); }
+
+  /* 驱动器卡片 */
+  .drv-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border-radius: 999px; font-size: 12.5px; font-weight: 650;
+  }
+  .pill.ok { background: #ecfdf5; color: #047857; }
+  .pill.warn { background: #fffbeb; color: #b45309; }
+  .pill.bad { background: #fef2f2; color: #b91c1c; }
+  .pill.dim { background: #f1f2f4; color: #8a909b; }
+
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+  .metric { background: #f7f8fa; border-radius: 12px; padding: 10px 6px; text-align: center; }
+  .m-val { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.2; }
+  .m-val small { font-size: 11px; font-weight: 600; color: #8b8f98; margin-left: 2px; }
+  .m-lab { font-size: 11px; color: #8b8f98; margin-top: 3px; }
+
+  .row {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 10px 0; font-size: 13px; border-bottom: 1px solid #f1f2f4;
+  }
+  .row:last-child { border-bottom: none; }
+  .k { color: #6b7280; }
+  .v { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; max-width: 68%; overflow-wrap: anywhere; }
+  .v.ok { color: #047857; }
+  .v.warn { color: #b45309; }
+  .v.bad { color: #b91c1c; }
+  .v.dim { color: #c8ccd4; }
+
+  .btn {
+    border: none; border-radius: 11px; padding: 12px 14px; font-size: 14px;
+    font-weight: 650; font-family: inherit; cursor: pointer; flex: 1;
+    background: #2563eb; color: #fff; transition: background .15s, transform .08s;
+  }
+  .btn:active { transform: scale(.98); }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn.off { background: #eef0f3; color: #3f4550; }
+  .btn.small { padding: 9px 14px; font-size: 13px; flex: none; }
+  .btn-row { display: flex; gap: 8px; margin-top: 12px; }
+
+  .hint { font-size: 12px; color: #8b8f98; margin-top: 10px; min-height: 16px; line-height: 1.5; }
+  .hint.warn { color: #b45309; }
+  .hint.bad { color: #b91c1c; }
+  .hint.ok { color: #047857; }
+
+  /* 手动控制 */
+  .mode-seg-row { display: flex; gap: 8px; margin: 10px 0 14px; }
+  .mseg {
+    flex: 1; border: 1px solid #e9ebef; background: #f7f8fa; border-radius: 12px;
+    padding: 11px 8px; font-size: 13.5px; font-weight: 650; color: #5b6472;
+    font-family: inherit; cursor: pointer;
+  }
+  .mseg.active { border-color: #2563eb; background: #eff4ff; color: #2563eb; }
+
+  .ctl-block { margin-top: 4px; }
+  .ctl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+  .ctl-label { font-size: 13px; color: #6b7280; }
+  .ctl-val { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ctl-val small { font-size: 11px; font-weight: 600; color: #8b8f98; }
+  input[type=range] { width: 100%; height: 30px; accent-color: #2563eb; cursor: pointer; }
+  .scale { display: flex; justify-content: space-between; font-size: 11px; color: #a0a6b0; margin-top: -2px; }
+  .note {
+    font-size: 12px; color: #6b7280; line-height: 1.6;
+    background: #f7f8fa; border-radius: 10px; padding: 9px 11px; margin-top: 10px;
+  }
+  .note.warn { background: #fffbeb; color: #b45309; }
+
+  /* 自动模式占位 */
+  .auto-note { font-size: 13px; color: #6b7280; line-height: 1.75; margin-top: 10px; }
+  .auto-note b { color: #16181d; font-weight: 650; }
+
+  /* 传感器 */
+  .dist-wrap { margin-bottom: 4px; }
+  .dist-main { display: flex; align-items: baseline; gap: 6px; }
   .dist-val {
-    font-size: 48px; font-weight: 650; line-height: 1.05;
-    font-variant-numeric: tabular-nums; letter-spacing: -0.03em;
-    transition: color .2s;
+    font-size: 40px; font-weight: 650; line-height: 1.05;
+    font-variant-numeric: tabular-nums; letter-spacing: -0.03em; transition: color .2s;
   }
-  .dist-unit { font-size: 17px; font-weight: 600; color: #8b8f98; }
-  .dist-card.stale .dist-val { color: #ef4444; }
-  .dist-card.empty .dist-val { color: #c8ccd4; }
-  .dist-meta {
-    margin-top: 10px; font-size: 12px; color: #6b7280;
-    display: flex; justify-content: flex-start; gap: 7px; flex-wrap: wrap;
-  }
+  .dist-unit { font-size: 15px; font-weight: 600; color: #8b8f98; }
+  .dist-wrap.empty .dist-val { color: #c8ccd4; }
+  .dist-wrap.stale .dist-val { color: #ef4444; }
+  .dist-meta { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
   .tag {
     display: inline-flex; align-items: center; gap: 5px;
     background: #f3f5f7; border-radius: 7px; padding: 4px 8px;
@@ -69,167 +139,183 @@
   .tag.ok { background: #ecfdf5; color: #047857; }
   .tag.warn { background: #fffbeb; color: #b45309; }
   .tag.bad { background: #fef2f2; color: #b91c1c; }
+  .telemetry-divider { border-top: 1px solid #edf0f3; margin: 14px 0 12px; }
 
-  .card {
-    background: #fff; border-radius: 14px; padding: 4px 16px;
-    margin-bottom: 12px;
-    border: 1px solid #e9ebef;
-    box-shadow: 0 2px 8px rgba(16,24,40,.035);
+  /* 高级调试折叠 */
+  details.adv { padding: 0; overflow: hidden; }
+  details.adv summary {
+    padding: 14px 16px; font-size: 13px; font-weight: 650; color: #4b5563;
+    cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center;
   }
-  .can-card { padding: 14px 16px 4px; }
-
-  .row {
-    display: flex; justify-content: space-between; align-items: center; gap: 12px;
-    padding: 12px 0; font-size: 13.5px; border-bottom: 1px solid #f1f2f4;
-  }
-  .row:last-child { border-bottom: none; }
-  .k { color: #6b7280; }
-  .v { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; max-width: 68%; overflow-wrap: anywhere; }
-  .v.ok   { color: #047857; }
-  .v.warn { color: #b45309; }
-  .v.bad  { color: #b91c1c; }
-  .v.dim  { color: #c8ccd4; }
-
-  .lamp-card {
-    background: #fff; border-radius: 14px; padding: 18px 16px 16px;
-    margin: 18px 0 12px; border: 1px solid #e9ebef;
-    box-shadow: 0 2px 8px rgba(16,24,40,.035);
-    text-align: center;
-  }
-  .lamp {
-    width: 56px; height: 56px; border-radius: 50%;
-    margin: 0 auto 12px; background: #e8eaed;
-    box-shadow: inset 0 2px 6px rgba(0,0,0,.08);
-    transition: background .25s, box-shadow .25s;
-  }
-  .lamp.on-w { background: radial-gradient(circle at 35% 30%, #fff, #d8dde6); box-shadow: 0 0 24px rgba(255,255,255,.9), inset 0 0 10px rgba(0,0,0,.05); }
-  .lamp.on-r { background: radial-gradient(circle at 35% 30%, #ff8a8a, #e02424); box-shadow: 0 0 24px rgba(239,68,68,.6); }
-  .lamp.on-g { background: radial-gradient(circle at 35% 30%, #8ef0a8, #16a34a); box-shadow: 0 0 24px rgba(34,197,94,.6); }
-  .lamp.on-b { background: radial-gradient(circle at 35% 30%, #93b5ff, #1d4ed8); box-shadow: 0 0 24px rgba(37,99,235,.6); }
-  .lamp-label { font-size: 13px; color: #6b7280; font-weight: 500; margin-bottom: 12px; }
-
-  .colors { display: flex; justify-content: center; gap: 12px; margin-bottom: 14px; }
-  .sw {
-    width: 30px; height: 30px; border-radius: 50%;
-    border: 2px solid transparent; box-shadow: 0 1px 4px rgba(0,0,0,.12);
-    cursor: pointer; transition: transform .12s, border-color .15s;
-  }
-  .sw:active { transform: scale(.92); }
-  .sw.active { border-color: #2563eb; border-width: 3px; }
-  .sw.w { background: #fff; }
-  .sw.r { background: #e02424; }
-  .sw.g { background: #16a34a; }
-  .sw.b { background: #1d4ed8; }
-
-  .btn {
-    width: 100%; padding: 14px; border: none; border-radius: 12px;
-    font-size: 15px; font-weight: 600; font-family: inherit;
-    background: #2563eb; color: #fff; cursor: pointer;
-    transition: background .15s, transform .08s;
-  }
-  .btn:active { transform: scale(.985); }
-  .btn.off { background: #e8eaed; color: #3f4550; }
-
-  .btn-row { display: flex; gap: 10px; padding: 12px 0 14px; }
-  .btn-row .btn { padding: 12px; font-size: 14px; }
-
-  .obj-row { display: flex; align-items: center; gap: 8px; padding: 0 0 14px; }
+  details.adv summary::-webkit-details-marker { display: none; }
+  details.adv summary:after { content: '展开'; font-size: 12px; color: #8b8f98; font-weight: 500; }
+  details.adv[open] summary:after { content: '收起'; }
+  .adv-body { padding: 0 16px 14px; border-top: 1px solid #f1f2f4; }
+  .obj-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
   .obj-row input {
-    width: 82px; padding: 9px 10px; font-size: 13px; font-family: inherit;
-    border: 1px solid #dfe2e7; border-radius: 9px; color: #16181d;
-    background: #fff; text-transform: uppercase;
+    width: 84px; padding: 9px 10px; font-size: 13px; font-family: inherit;
+    border: 1px solid #dfe2e7; border-radius: 9px; color: #16181d; background: #fff;
   }
-  .obj-row .btn { width: auto; padding: 9px 16px; font-size: 13px; border-radius: 9px; }
-  .obj-row .v { flex: 1; font-size: 12.5px; }
+  .obj-row input:first-child { text-transform: uppercase; }
 
-  .foot { text-align: center; font-size: 11.5px; color: #a8adb7; margin-top: 20px; line-height: 1.7; }
+  .foot { text-align: center; font-size: 11.5px; color: #a8adb7; margin-top: 18px; line-height: 1.7; }
 </style>
 </head>
 <body>
 
 <header>
-  <h1><span class="dot" id="dot"></span>ESP32-S3 · 测距与灯光</h1>
-  <div class="sub">收放线机 · UWB EWM550 + WS2812</div>
+  <h1><span class="dot" id="dot"></span>收放线机控制</h1>
+  <div class="sub">ESP32-S3 · CANopen 伺服 · UWB / Neo</div>
 </header>
 
 <div class="banner" id="banner">与 ESP32 的连接中断，正在重试…</div>
 
-<div class="card telemetry-card" id="telemetryCard">
-  <section class="telemetry-section">
-    <div class="section-title">UWB 测距</div>
-    <div class="dist-card empty" id="distCard">
-      <div class="dist-title">UWB 距离</div>
-      <div class="dist-main">
-        <span class="dist-val" id="distVal">--</span>
-        <span class="dist-unit" id="distUnit">m</span>
-      </div>
-      <div class="dist-meta">
-        <span class="tag" id="tagState">等待数据</span>
-        <span class="tag" id="tagRaw">原始 --</span>
-        <span class="tag" id="tagSnr">SNR --</span>
-        <span class="tag" id="tagFrames">0 帧</span>
-      </div>
+<!-- 控制模式 -->
+<div class="card mode-card">
+  <div class="mode-top">
+    <div class="mode-info">
+      <div class="section-title">控制模式</div>
+      <div class="mode-desc" id="ctrlDesc">手动 · 网页直接控制电机</div>
     </div>
-  </section>
-
-  <div class="telemetry-divider"></div>
-
-  <section class="telemetry-section">
-    <div class="section-title">Neo 定位</div>
-    <div class="neo-rows">
-      <div class="row"><span class="k">定位状态</span><span class="v" id="neoState">—</span></div>
-      <div class="row"><span class="k">位置 X / Y / Z</span><span class="v" id="neoPos">—</span></div>
-      <div class="row"><span class="k">朝向 yaw</span><span class="v" id="neoYaw">—</span></div>
-      <div class="row"><span class="k">距起点 / 行程</span><span class="v" id="neoDist">—</span></div>
-      <div class="row"><span class="k">VIO · 跟踪 · 环境点</span><span class="v" id="neoVio">—</span></div>
-      <div class="row"><span class="k">丢帧 / CRC 错</span><span class="v" id="neoErr">—</span></div>
+    <div class="seg">
+      <button id="segManual" class="active" onclick="setCtrlMode('manual')">手动</button>
+      <button id="segAuto" onclick="setCtrlMode('auto')">自动</button>
     </div>
-  </section>
+  </div>
 </div>
 
-<div class="card can-card">
-  <div class="section-title">驱动器 · CANopen</div>
-  <div class="row"><span class="k">状态</span><span class="v" id="canState">—</span></div>
-  <div class="row"><span class="k">编码器位置</span><span class="v" id="canPos">—</span></div>
-  <div class="row"><span class="k">速度 / 电流</span><span class="v" id="canVel">—</span></div>
-  <div class="row"><span class="k">母线 / 额定电流</span><span class="v" id="canPwr">—</span></div>
-  <div class="row"><span class="k">转矩 实际/额定</span><span class="v" id="canTq">—</span></div>
-  <div class="row"><span class="k">故障码 · 通讯</span><span class="v" id="canErr">—</span></div>
-  <div class="obj-row">
-    <input id="objIdx" value="6073" inputmode="text" aria-label="对象索引">
-    <input id="objSet" value="10400" inputmode="numeric" aria-label="写入值">
-    <button class="btn off" onclick="readObj()">读</button>
-    <button class="btn off" onclick="writeObj()">写</button>
+<!-- 驱动器状态与操作 -->
+<div class="card">
+  <div class="drv-head">
+    <div class="section-title">驱动器</div>
+    <span class="pill dim" id="drvPill">连接中</span>
   </div>
-  <div class="obj-row"><span class="v" id="objVal">—</span></div>
-  <div class="btn-row">
-    <button class="btn off" onclick="scanVendor()">扫描厂商区</button>
-    <button class="btn off" onclick="readErr()">读故障历史</button>
+  <div class="metrics">
+    <div class="metric"><div class="m-val" id="mRpm">--<small>rpm</small></div><div class="m-lab">实际转速</div></div>
+    <div class="metric"><div class="m-val" id="mCur">--<small>A</small></div><div class="m-lab">实际电流</div></div>
+    <div class="metric"><div class="m-val" id="mVbus">--<small>V</small></div><div class="m-lab">母线电压</div></div>
   </div>
-  <div class="obj-row"><span class="v" id="scanOut">—</span></div>
+  <div class="row"><span class="k">运行模式</span><span class="v" id="drvMode">—</span></div>
+  <div class="row"><span class="k">实际转矩（估算）</span><span class="v" id="drvTq">—</span></div>
+  <div class="row"><span class="k">当前位置</span><span class="v" id="drvPos">—</span></div>
+  <div class="row"><span class="k">故障 / 通讯</span><span class="v" id="drvErr">—</span></div>
   <div class="btn-row">
     <button class="btn" id="btnEnable" onclick="canCmd('enable')">使能</button>
-    <button class="btn off" id="btnDisable" onclick="canCmd('disable')">失能</button>
+    <button class="btn off" onclick="canCmd('disable')">失能</button>
+    <button class="btn off" onclick="canCmd('reset')">故障复位</button>
+  </div>
+  <div class="hint" id="cmdHint"></div>
+</div>
+
+<!-- 手动控制 -->
+<div class="card" id="manualCard">
+  <div class="section-title">手动控制</div>
+  <div class="mode-seg-row">
+    <button class="mseg" id="msegSpeed" onclick="canCmd('mode_speed')">速度模式</button>
+    <button class="mseg" id="msegTorque" onclick="canCmd('mode_torque')">转矩模式</button>
+  </div>
+
+  <div id="speedBlock">
+    <div class="ctl-block">
+      <div class="ctl-head">
+        <span class="ctl-label">目标转速（先使能，再应用）</span>
+        <span class="ctl-val"><span id="spdShow">0</span><small> rpm</small></span>
+      </div>
+      <input type="range" id="spdRange" min="-500" max="500" step="5" value="0" oninput="spdInput()">
+      <div class="scale"><span>反转 -500</span><span>0</span><span>+500 正转</span></div>
+      <div class="btn-row">
+        <button class="btn" onclick="applySpeed()">应用转速</button>
+        <button class="btn off" onclick="stopSpeed()">转速归零</button>
+      </div>
+      <div class="hint" id="spdNow"></div>
+    </div>
+  </div>
+
+  <div id="torqueBlock" style="display:none">
+    <div class="ctl-block">
+      <div class="ctl-head">
+        <span class="ctl-label">目标转矩（先使能，再应用）</span>
+        <span class="ctl-val"><span id="tqShow">0.00</span><small> N·m · <span id="tqPct">0.0</span>%</small></span>
+      </div>
+      <input type="range" id="tqRange" min="-1000" max="1000" step="5" value="0" oninput="tqInput()">
+      <div class="scale"><span>反转 -100%</span><span>0</span><span>+100% 正转</span></div>
+      <div class="note warn">转矩模式为空载恒转矩：转速会一直上升，超过 600 rpm 会自动清零目标转矩并提示；建议带负载测试，先从小值开始。</div>
+      <div class="btn-row">
+        <button class="btn" onclick="applyTorque()">应用转矩</button>
+        <button class="btn off" onclick="stopTorque()">转矩归零</button>
+      </div>
+      <div class="hint" id="tqNow"></div>
+    </div>
+  </div>
+
+  <div class="ctl-block" style="margin-top:16px; border-top:1px solid #f1f2f4; padding-top:14px">
+    <div class="ctl-head">
+      <span class="ctl-label">电流上限（限流）</span>
+      <span class="ctl-val"><span id="ilimShow">--</span><small> A</small></span>
+    </div>
+    <input type="range" id="ilimRange" min="0.5" max="11" step="0.1" value="10.4" oninput="ilimInput()">
+    <div class="scale"><span>0.5 A</span><span>额定 10.4 A</span><span>11 A</span></div>
+    <div class="btn-row">
+      <button class="btn off" onclick="applyIlim()">应用限流</button>
+    </div>
+    <div class="hint" id="ilimNow"></div>
   </div>
 </div>
 
+<!-- 自动模式占位 -->
+<div class="card" id="autoCard" style="display:none">
+  <div class="section-title">自动控制 · 待接入</div>
+  <div class="auto-note">
+    UWB 与 Neo 数据已在页面下方显示，但<b>自动张力闭环算法还没有接入</b>。<br>
+    切换为自动模式时电机保持失能；后续会在这里加入目标张力、卷径、PID 等参数，以及用 UWB / Neo 数据参与电机控制的逻辑。
+  </div>
+</div>
+
+<!-- 传感器 -->
 <div class="card">
-  <div class="row"><span class="k">运行时间</span><span class="v" id="up">—</span></div>
-  <div class="row"><span class="k">空闲堆</span><span class="v" id="heap">—</span></div>
-  <div class="row"><span class="k">在线客户端</span><span class="v" id="cli">—</span></div>
+  <div class="section-title" style="margin-bottom:10px">传感器（自动控制预留输入）</div>
+  <div class="dist-wrap empty" id="distCard">
+    <div class="dist-main">
+      <span class="dist-val" id="distVal">--</span>
+      <span class="dist-unit" id="distUnit">m</span>
+    </div>
+    <div class="dist-meta">
+      <span class="tag" id="tagState">等待数据</span>
+      <span class="tag" id="tagRaw">原始 --</span>
+      <span class="tag" id="tagSnr">SNR --</span>
+      <span class="tag" id="tagFrames">0 帧</span>
+    </div>
+  </div>
+  <div class="telemetry-divider"></div>
+  <div class="section-title" style="margin-bottom:2px">Neo 定位</div>
+  <div class="row"><span class="k">定位状态</span><span class="v" id="neoState">—</span></div>
+  <div class="row"><span class="k">位置 X / Y / Z</span><span class="v" id="neoPos">—</span></div>
+  <div class="row"><span class="k">朝向 yaw</span><span class="v" id="neoYaw">—</span></div>
+  <div class="row"><span class="k">距起点 / 行程</span><span class="v" id="neoDist">—</span></div>
+  <div class="row"><span class="k">VIO · 跟踪 · 环境点</span><span class="v" id="neoVio">—</span></div>
+  <div class="row"><span class="k">丢帧 / CRC 错</span><span class="v" id="neoErr">—</span></div>
 </div>
 
-<div class="lamp-card">
-  <div class="lamp" id="lamp"></div>
-  <div class="lamp-label" id="lampLabel">灯已关闭</div>
-  <div class="colors">
-    <div class="sw w active" data-c="w" onclick="pick('w')"></div>
-    <div class="sw r" data-c="r" onclick="pick('r')"></div>
-    <div class="sw g" data-c="g" onclick="pick('g')"></div>
-    <div class="sw b" data-c="b" onclick="pick('b')"></div>
+<!-- 高级调试 -->
+<details class="card adv">
+  <summary>高级调试 · 对象读写 / 故障历史</summary>
+  <div class="adv-body">
+    <div class="obj-row">
+      <input id="objIdx" value="6073" inputmode="text" aria-label="对象索引">
+      <input id="objSet" value="10400" inputmode="numeric" aria-label="写入值">
+      <button class="btn off small" onclick="readObj()">读</button>
+      <button class="btn off small" onclick="writeObj()">写</button>
+    </div>
+    <div class="hint" id="objVal">—</div>
+    <div class="btn-row">
+      <button class="btn off small" onclick="readErr()">读故障历史</button>
+    </div>
+    <div class="hint" id="errOut"></div>
+    <div class="row" style="margin-top:10px"><span class="k">运行时间</span><span class="v" id="up">—</span></div>
+    <div class="row"><span class="k">空闲内存</span><span class="v" id="heap">—</span></div>
+    <div class="row"><span class="k">在线客户端</span><span class="v" id="cli">—</span></div>
   </div>
-  <button class="btn off" id="btn" onclick="toggle()">打开灯光</button>
-</div>
+</details>
 
 <div class="foot">
   ESP-IDF v5.5.6 · ESP32-S3<br>
@@ -238,8 +324,17 @@
 </div>
 
 <script>
-var st = { led: false, color: 'w', dist: -1 };
-var COLOR_NAME = { w: '白色', r: '红色', g: '绿色', b: '蓝色' };
+var CPR = 131072;              /* 17 位编码器 counts/rev */
+var CAN = null;                /* 最近一次 /api/can 状态 */
+var spdInit = false, tqInit = false, ilimInit = false;
+
+function byId(id) { return document.getElementById(id); }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function fmtHex(v, digits) {
+  var s = ((v >>> 0)).toString(16).toUpperCase();
+  while (s.length < digits) s = '0' + s;
+  return s;
+}
 
 function fmtTime(ms) {
   var s = Math.floor(ms / 1000);
@@ -250,104 +345,233 @@ function fmtTime(ms) {
   return out + sec + ' 秒';
 }
 
-function render(d) {
-  st = d;
+/* ============ 电机控制 ============ */
+var STATE_ZH = {
+  OperationEnabled: '已使能',
+  SwitchOnDisabled: '未使能',
+  ReadyToSwitchOn: '就绪',
+  SwitchedOn: '已上电',
+  Fault: '故障',
+  FaultReaction: '故障处理中',
+  QuickStopActive: '快停',
+  Unknown: '未知'
+};
+var CMD_ZH = {
+  enable: '使能', disable: '失能', reset: '故障复位',
+  select_speed: '切换速度模式', select_torque: '切换转矩模式',
+  set_speed: '设定转速', set_torque: '设定转矩', set_ilim: '设定限流',
+  manual: '切换手动', auto: '切换自动'
+};
 
-  /* ---- 距离 ---- */
-  var card = document.getElementById('distCard');
-  var val  = document.getElementById('distVal');
-  var unit = document.getElementById('distUnit');
-  var tState = document.getElementById('tagState');
-  var tSnr   = document.getElementById('tagSnr');
-  var tFrame = document.getElementById('tagFrames');
+function canRender(d) {
+  CAN = d;
+  var online = !!d.online;
+  var name = d.state || 'Unknown';
+  var pill = byId('drvPill');
 
-  if (d.dist < 0) {
-    card.className = 'dist-card empty';
-    val.textContent = '--';
-    unit.textContent = 'm';
-    tState.textContent = '等待数据';
-    tState.className = 'tag';
+  /* 状态标签 */
+  if (!online) {
+    pill.textContent = '离线';
+    pill.className = 'pill bad';
   } else {
-    card.className = 'dist-card';
-    if (d.dist >= 100) {
-      val.textContent = (d.dist / 100).toFixed(2);
-      unit.textContent = 'm';
-    } else {
-      val.textContent = d.dist;
-      unit.textContent = 'cm';
-    }
+    var cls = 'warn';
+    if (name === 'OperationEnabled') cls = 'ok';
+    else if (name === 'Fault' || name === 'FaultReaction') cls = 'bad';
+    else if (name === 'SwitchOnDisabled') cls = 'dim';
+    pill.textContent = (STATE_ZH[name] || name) + (name === 'Fault' ? ' · 0x' + fmtHex(d.sw, 4) : '');
+    pill.className = 'pill ' + cls;
+  }
 
-    if (d.age > 3000) {
-      card.className = 'dist-card stale';
-      tState.textContent = '信号中断';
-      tState.className = 'tag bad';
-    } else if (d.age > 1000) {
-      tState.textContent = '延迟 ' + d.age + ' ms';
-      tState.className = 'tag warn';
+  /* 三个大字指标 */
+  if (online) {
+    var rpm = d.vel * 60 / CPR;
+    var curA = d.cur * (d.i_rated || 10400) / 1e6;
+    var vbus = (d.vbus || 0) / 1000;
+    byId('mRpm').innerHTML = rpm.toFixed(1) + '<small>rpm</small>';
+    byId('mCur').innerHTML = curA.toFixed(2) + '<small>A</small>';
+    byId('mVbus').innerHTML = vbus.toFixed(1) + '<small>V</small>';
+  } else {
+    byId('mRpm').innerHTML = '--<small>rpm</small>';
+    byId('mCur').innerHTML = '--<small>A</small>';
+    byId('mVbus').innerHTML = '--<small>V</small>';
+  }
+
+  /* 明细行 */
+  var isAuto = (d.ctrl === 1);
+  var isTorque = (d.sel === 4);
+  byId('drvMode').textContent = isAuto ? '自动（待接入）' : (isTorque ? '转矩模式' : '速度模式');
+  if (online) {
+    var tr = (d.tq_rated || 1270) / 1000;
+    var tq = d.cur / 1000 * tr;
+    byId('drvTq').textContent = tq.toFixed(2) + ' N·m（' + (d.cur / 10).toFixed(1) + '%）';
+    byId('drvPos').textContent = (d.pos / CPR).toFixed(2) + ' 圈';
+    var faultActive = (name === 'Fault' || name === 'FaultReaction');
+    if (faultActive) {
+      byId('drvErr').textContent = '故障码 0x' + fmtHex(d.ec, 4) + ' · 丢帧 ' + d.err;
+      byId('drvErr').className = 'v bad';
+    } else if (d.ec) {
+      /* 这个驱动器的 0x603F 故障复位后仍保留最近一次故障码，只有重新上电才归零；
+         状态已退出 Fault 时不再标红，显示成"上次故障" */
+      byId('drvErr').textContent = '正常 · 上次故障 0x' + fmtHex(d.ec, 4) + '（已复位）';
+      byId('drvErr').className = 'v';
     } else {
-      tState.textContent = '实时';
-      tState.className = 'tag ok';
+      byId('drvErr').textContent = '正常 · 丢帧 ' + d.err + ' / 收 ' + d.ok;
+      byId('drvErr').className = 'v ok';
+    }
+  } else {
+    byId('drvTq').textContent = '—';
+    byId('drvTq').className = 'v dim';
+    byId('drvPos').textContent = '—';
+    byId('drvPos').className = 'v dim';
+    byId('drvErr').textContent = '离线';
+    byId('drvErr').className = 'v bad';
+  }
+
+  /* 顶部手动/自动 */
+  byId('segManual').classList.toggle('active', !isAuto);
+  byId('segAuto').classList.toggle('active', isAuto);
+  byId('ctrlDesc').textContent = isAuto
+    ? '自动 · 张力闭环尚未接入，电机保持失能'
+    : '手动 · 网页直接控制电机';
+  byId('manualCard').style.display = isAuto ? 'none' : '';
+  byId('autoCard').style.display = isAuto ? '' : 'none';
+  byId('btnEnable').disabled = isAuto;
+
+  /* 手动运行模式选择 */
+  byId('msegSpeed').classList.toggle('active', !isTorque);
+  byId('msegTorque').classList.toggle('active', isTorque);
+  byId('speedBlock').style.display = isTorque ? 'none' : '';
+  byId('torqueBlock').style.display = isTorque ? '' : 'none';
+
+  /* 当前驱动目标 */
+  if (online) {
+    byId('spdNow').textContent = '驱动当前目标：' + (d.tspd * 60 / CPR).toFixed(1) + ' rpm';
+    byId('tqNow').textContent = '驱动当前目标：' + (d.ttq / 10).toFixed(1) + '%（' +
+      (d.ttq / 1000 * ((d.tq_rated || 1270) / 1000)).toFixed(2) + ' N·m）';
+    var ilimA = d.i_rated > 0 ? (d.imax * d.i_rated / 1e6) : 0;
+    byId('ilimNow').textContent = '驱动当前限流：' + ilimA.toFixed(1) + ' A';
+  }
+
+  /* 首次在线时用驱动器当前值初始化滑块 */
+  if (online) {
+    if (!spdInit) {
+      spdInit = true;
+      var r = clamp(Math.round(d.tspd * 60 / CPR), -500, 500);
+      byId('spdRange').value = r;
+      spdInput();
+    }
+    if (!tqInit) {
+      tqInit = true;
+      var p = clamp(d.ttq || 0, -1000, 1000);
+      byId('tqRange').value = p;
+      tqInput();
+    }
+    if (!ilimInit) {
+      ilimInit = true;
+      var a = d.i_rated > 0 ? (d.imax * d.i_rated / 1e6) : 10.4;
+      byId('ilimRange').value = clamp(a, 0.5, 11).toFixed(1);
+      ilimInput();
     }
   }
 
-  var tRaw = document.getElementById('tagRaw');
-  tRaw.textContent = (d.raw >= 0) ? ('原始 ' + d.raw + ' cm') : '原始 --';
-
-  tSnr.textContent = (d.dist >= 0 && d.snr !== undefined) ? ('SNR ' + d.snr + ' dB') : 'SNR --';
-  tSnr.className = 'tag' + (d.snr > 0 ? ' ok' : (d.snr < -5 ? ' bad' : ''));
-  tFrame.textContent = (d.frames || 0) + ' 帧';
-
-  /* ---- 灯 ---- */
-  var lamp = document.getElementById('lamp');
-  lamp.className = 'lamp' + (d.led ? ' on-' + d.color : '');
-  document.getElementById('lampLabel').textContent =
-    d.led ? '灯已打开 · ' + (COLOR_NAME[d.color] || d.color) : '灯已关闭';
-
-  var b = document.getElementById('btn');
-  b.textContent = d.led ? '关闭灯光' : '打开灯光';
-  b.className = d.led ? 'btn' : 'btn off';
-
-  var sws = document.querySelectorAll('.sw');
-  for (var i = 0; i < sws.length; i++) {
-    sws[i].classList.toggle('active', sws[i].dataset.c === d.color);
+  /* 命令结果提示 */
+  var hint = byId('cmdHint');
+  if (d.guard) {
+    hint.textContent = '转矩超速保护已触发：目标转矩已自动清零（达到 600 rpm 上限）。';
+    hint.className = 'hint warn';
+  } else if (d.cmd) {
+    var okTxt = d.cmd_ok === 1 ? ' · 成功' : (d.cmd_ok === -1 ? ' · 失败' : '');
+    hint.textContent = '最近命令：' + (CMD_ZH[d.cmd] || d.cmd) + okTxt;
+    hint.className = 'hint' + (d.cmd_ok === -1 ? ' bad' : '');
+  } else {
+    hint.textContent = '';
+    hint.className = 'hint';
   }
-
-  /* ---- 系统 ---- */
-  document.getElementById('up').textContent   = fmtTime(d.up);
-  document.getElementById('heap').textContent = (d.heap / 1024).toFixed(1) + ' KB';
-  document.getElementById('cli').textContent  = d.cli + ' 台';
-  document.getElementById('ipLine').textContent = d.ip ? ('STA http://' + d.ip) : '';
-
-  neoRender(d);
-
-  document.getElementById('dot').className = 'dot';
-  document.getElementById('banner').className = 'banner';
 }
 
+function pollCan() {
+  fetch('/api/can', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(canRender)
+    .catch(function () {});
+}
+
+function canCmd(op, val) {
+  var url = '/api/can/cmd?do=' + encodeURIComponent(op);
+  if (val !== undefined && val !== null) {
+    url += '&val=' + encodeURIComponent(String(val));
+  }
+  fetch(url, { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      canRender(d);
+      setTimeout(pollCan, 350);
+      setTimeout(pollCan, 1100);
+    })
+    .catch(function () {});
+}
+
+function setCtrlMode(m) { canCmd(m); }
+
+/* 转速 */
+function spdInput() {
+  var v = parseInt(byId('spdRange').value, 10) || 0;
+  byId('spdShow').textContent = String(v);
+}
+function applySpeed() {
+  var rpm = parseInt(byId('spdRange').value, 10) || 0;
+  canCmd('speed', Math.round(rpm * CPR / 60));
+}
+function stopSpeed() {
+  byId('spdRange').value = 0;
+  spdInput();
+  canCmd('speed', 0);
+}
+
+/* 转矩 */
+function tqInput() {
+  var pm = parseInt(byId('tqRange').value, 10) || 0;
+  var ratedNm = (CAN && CAN.tq_rated ? CAN.tq_rated : 1270) / 1000;
+  byId('tqShow').textContent = (pm / 1000 * ratedNm).toFixed(2);
+  byId('tqPct').textContent = (pm / 10).toFixed(1);
+}
+function applyTorque() {
+  var pm = parseInt(byId('tqRange').value, 10) || 0;
+  canCmd('torque', pm);
+}
+function stopTorque() {
+  byId('tqRange').value = 0;
+  tqInput();
+  canCmd('torque', 0);
+}
+
+/* 限流 */
+function ilimInput() {
+  var a = parseFloat(byId('ilimRange').value) || 0;
+  byId('ilimShow').textContent = a.toFixed(1);
+}
+function applyIlim() {
+  var a = parseFloat(byId('ilimRange').value) || 0;
+  canCmd('ilim', Math.round(a * 1000));
+}
+
+/* ============ 传感器（UWB / Neo） ============ */
 var NEO_VIO = ['停止', '启动中', '运行', '停止中', '重启中', '未知'];
 var NEO_TRK = ['丢失', '初始化', '有效', '未知'];
 
 function neoRender(d) {
   var n = d.neo || {};
-  var elS = document.getElementById('neoState');
-  var elP = document.getElementById('neoPos');
-  var elY = document.getElementById('neoYaw');
-  var elD = document.getElementById('neoDist');
-  var elV = document.getElementById('neoVio');
-  var elE = document.getElementById('neoErr');
+  var elS = byId('neoState'), elP = byId('neoPos'), elY = byId('neoYaw');
+  var elD = byId('neoDist'), elV = byId('neoVio'), elE = byId('neoErr');
 
   if (!n.link) {
-    elS.textContent = '链路中断';
-    elS.className = 'v bad';
+    elS.textContent = '链路中断'; elS.className = 'v bad';
   } else if (!n.online) {
-    elS.textContent = 'Neo 离线';
-    elS.className = 'v warn';
+    elS.textContent = 'Neo 离线'; elS.className = 'v warn';
   } else if (!n.valid) {
-    elS.textContent = '定位未就绪 (state ' + n.state + ')';
-    elS.className = 'v warn';
+    elS.textContent = '定位未就绪 (state ' + n.state + ')'; elS.className = 'v warn';
   } else {
-    elS.textContent = '定位有效';
-    elS.className = 'v ok';
+    elS.textContent = '定位有效'; elS.className = 'v ok';
   }
 
   if (n.valid) {
@@ -358,12 +582,9 @@ function neoRender(d) {
     elD.textContent = n.distance.toFixed(2) + ' / ' + n.meters.toFixed(2) + ' m';
     elD.className = 'v';
   } else {
-    elP.textContent = '--';
-    elP.className = 'v dim';
-    elY.textContent = '--';
-    elY.className = 'v dim';
-    elD.textContent = '--';
-    elD.className = 'v dim';
+    elP.textContent = '--'; elP.className = 'v dim';
+    elY.textContent = '--'; elY.className = 'v dim';
+    elD.textContent = '--'; elD.className = 'v dim';
   }
 
   if (n.link) {
@@ -372,240 +593,147 @@ function neoRender(d) {
                       (n.landmarks || 0) + ' 点';
     elV.className = 'v';
   } else {
-    elV.textContent = '--';
-    elV.className = 'v dim';
+    elV.textContent = '--'; elV.className = 'v dim';
   }
-
   elE.textContent = (n.lost || 0) + ' / ' + (n.crc_err || 0);
   elE.className = 'v';
 }
 
-function fail() {
-  document.getElementById('dot').className = 'dot off';
-  document.getElementById('banner').className = 'banner show';
+function render(d) {
+  var card = byId('distCard');
+  var val  = byId('distVal');
+  var unit = byId('distUnit');
+  var tState = byId('tagState');
+  var tSnr   = byId('tagSnr');
+  var tFrame = byId('tagFrames');
+
+  if (d.dist < 0) {
+    card.className = 'dist-wrap empty';
+    val.textContent = '--';
+    unit.textContent = 'm';
+    tState.textContent = '等待数据';
+    tState.className = 'tag';
+  } else {
+    card.className = 'dist-wrap';
+    if (d.dist >= 100) {
+      val.textContent = (d.dist / 100).toFixed(2);
+      unit.textContent = 'm';
+    } else {
+      val.textContent = d.dist;
+      unit.textContent = 'cm';
+    }
+    if (d.age > 3000) {
+      card.className = 'dist-wrap stale';
+      tState.textContent = '信号中断';
+      tState.className = 'tag bad';
+    } else if (d.age > 1000) {
+      tState.textContent = '延迟 ' + d.age + ' ms';
+      tState.className = 'tag warn';
+    } else {
+      tState.textContent = '实时';
+      tState.className = 'tag ok';
+    }
+  }
+  byId('tagRaw').textContent = (d.raw >= 0) ? ('原始 ' + d.raw + ' cm') : '原始 --';
+  tSnr.textContent = (d.dist >= 0 && d.snr !== undefined) ? ('SNR ' + d.snr + ' dB') : 'SNR --';
+  tSnr.className = 'tag' + (d.snr > 0 ? ' ok' : (d.snr < -5 ? ' bad' : ''));
+  tFrame.textContent = (d.frames || 0) + ' 帧';
+
+  byId('up').textContent   = fmtTime(d.up);
+  byId('heap').textContent = (d.heap / 1024).toFixed(1) + ' KB';
+  byId('cli').textContent  = d.cli + ' 台';
+  byId('ipLine').textContent = d.ip ? ('STA http://' + d.ip) : '';
+
+  neoRender(d);
+  byId('dot').className = 'dot';
+  byId('banner').className = 'banner';
 }
 
-function send(url) {
-  fetch(url, { cache: 'no-store' })
+function fail() {
+  byId('dot').className = 'dot off';
+  byId('banner').className = 'banner show';
+}
+
+function poll() {
+  fetch('/api/state', { cache: 'no-store' })
     .then(function (r) { return r.json(); })
     .then(render)
     .catch(fail);
 }
 
-function toggle() { send('/api/led?on=' + (st.led ? 0 : 1)); }
-function pick(c)  { send('/api/led?c=' + c + '&on=1'); }
-
-function poll() { send('/api/state'); }
-
-/* ---------- 驱动器状态 ---------- */
-function fmtHex(v, digits) {
-  var s = ((v >>> 0)).toString(16).toUpperCase();
-  while (s.length < digits) s = '0' + s;
-  return s;
-}
-
-function canRender(d) {
-  var elS = document.getElementById('canState');
-  var elP = document.getElementById('canPos');
-  var elV = document.getElementById('canVel');
-  var elE = document.getElementById('canErr');
-  var elW = document.getElementById('canPwr');
-  var elT = document.getElementById('canTq');
-  var name = d.state || 'Unknown';
-
-  if (!d.online) {
-    elS.textContent = '离线';
-    elS.className = 'v bad';
-    elP.textContent = '--';
-    elP.className = 'v dim';
-    elV.textContent = '--';
-    elV.className = 'v dim';
-    elW.textContent = '--';
-    elW.className = 'v dim';
-    elT.textContent = '--';
-    elT.className = 'v dim';
-  } else {
-    if (name === 'Fault' || name === 'FaultReaction') {
-      elS.className = 'v bad';
-    } else if (name === 'OperationEnabled') {
-      elS.className = 'v ok';
-    } else {
-      elS.className = 'v warn';
-    }
-    elS.textContent = name + ' · 0x' + fmtHex(d.sw, 4);
-
-    elP.textContent = String(d.pos);
-    elP.className = 'v';
-    elV.textContent = d.vel + ' / ' + d.cur;
-    elV.className = 'v';
-
-    /* 母线电压多为 mV、额定电流多为 mA，超过 1000 就换算 */
-    var vbus = d.vbus || 0, irat = d.i_rated || 0;
-    elW.textContent = (vbus > 1000 ? (vbus / 1000).toFixed(1) + ' V' : vbus + '') +
-                      ' / ' +
-                      (irat > 1000 ? (irat / 1000).toFixed(1) + ' A' : irat + '');
-    elW.className = 'v';
-
-    /* 0x6077 单位 0.1% 额定；0x6076 单位 mN·m */
-    elT.textContent = ((d.tq || 0) / 10).toFixed(1) + ' % / ' +
-                      ((d.tq_rated || 0) / 1000).toFixed(2) + ' N·m';
-    elT.className = 'v';
-  }
-
-  elE.textContent = '0x' + fmtHex(d.ec, 4) +
-                    ' · 收 ' + d.ok + ' 丢 ' + d.err +
-                    (d.age >= 0 ? ' · ' + d.age + 'ms' : '');
-  elE.className = 'v' + (d.ec ? ' bad' : '');
-}
-
-function pollCan() {
-  fetch('/api/can', { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(canRender)
-    .catch(function () {});
-}
-
-/* 扫描厂商对象区 0x2000~0x21FF（只读），结果轮询同一个接口 */
-function scanShow(d) {
-  var out = document.getElementById('scanOut');
-  if (d.running) {
-    out.textContent = '扫描中… 0x' + (d.progress || 0).toString(16).toUpperCase() +
-                      '，已命中 ' + d.count;
-    out.className = 'v';
-    setTimeout(scanPoll, 1200);
-  } else if (d.count > 0) {
-    var parts = [];
-    var n = Math.min(d.hits.length, 12);
-    for (var i = 0; i < n; i++) {
-      parts.push(d.hits[i].i + '=' + d.hits[i].v);
-    }
-    out.textContent = '命中 ' + d.count + ' 个：' + parts.join('  ') +
-                      (d.count > n ? '  …' : '');
-    out.className = 'v ok';
-  } else {
-    out.textContent = '该区没有可读对象（或不支持）';
-    out.className = 'v warn';
-  }
-}
-
-function scanPoll() {
-  fetch('/api/can/scan', { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(scanShow)
-    .catch(function () {
-      var out = document.getElementById('scanOut');
-      out.textContent = '扫描请求失败';
-      out.className = 'v bad';
-    });
-}
-
-function scanVendor() {
-  var out = document.getElementById('scanOut');
-  out.textContent = '启动扫描…';
-  out.className = 'v';
-  fetch('/api/can/scan?restart=1', { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(scanShow)
-    .catch(function () {
-      out.textContent = '扫描请求失败';
-      out.className = 'v bad';
-    });
-}
-
-function readErr() {
-  var out = document.getElementById('scanOut');
-  out.textContent = '读取中…';
-  out.className = 'v';
-  fetch('/api/can/err', { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      if (d.count === 0) {
-        out.textContent = '没有历史故障';
-        out.className = 'v ok';
-      } else if (d.count > 0) {
-        out.textContent = '历史故障 ' + d.count + ' 条：' + d.codes.join('  ');
-        out.className = 'v warn';
-      } else {
-        out.textContent = '0x1003 读不到（驱动器可能不支持历史故障）';
-        out.className = 'v warn';
-      }
-    })
-    .catch(function () {
-      out.textContent = '读取失败';
-      out.className = 'v bad';
-    });
-}
-
-function canCmd(c) {  fetch('/api/can/cmd?do=' + c, { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      canRender(d);
-      setTimeout(pollCan, 1500);   /* 使能序列要跑一两秒，稍后再刷新一次 */
-    })
-    .catch(function () {});
-}
-
-/* 只读对象浏览器：输入十六进制索引，读回原值 */
+/* ============ 高级调试（对象读写 / 故障历史） ============ */
 function objIdxVal() {
-  var elIn = document.getElementById('objIdx');
-  return (elIn.value || '6502').replace(/^0x/i, '');
+  return (byId('objIdx').value || '6502').replace(/^0x/i, '');
 }
 
 function readObj() {
-  var elOut = document.getElementById('objVal');
-  elOut.textContent = '读取中…';
-  elOut.className = 'v';
+  var out = byId('objVal');
+  out.textContent = '读取中…';
+  out.className = 'hint';
   fetch('/api/can/obj?idx=' + encodeURIComponent(objIdxVal()), { cache: 'no-store' })
     .then(function (r) { return r.json(); })
     .then(function (d) {
       if (d.ok) {
-        elOut.textContent = d.idx + ' = ' + d.value + '  (' + d.hex + ')';
-        elOut.className = 'v';
+        out.textContent = d.idx + ' = ' + d.value + '  (' + d.hex + ')';
+        out.className = 'hint';
       } else {
-        elOut.textContent = d.idx + ' 读取失败';
-        elOut.className = 'v bad';
+        out.textContent = d.idx + ' 读取失败';
+        out.className = 'hint bad';
       }
     })
-    .catch(function () {
-      elOut.textContent = '请求失败';
-      elOut.className = 'v bad';
-    });
+    .catch(function () { out.textContent = '请求失败'; out.className = 'hint bad'; });
 }
 
-/* 写对象：只允许白名单里的对象 */
 function writeObj() {
-  var elOut = document.getElementById('objVal');
-  var v = (document.getElementById('objSet').value || '').trim();
-  if (!v) { elOut.textContent = '请填写入值'; elOut.className = 'v bad'; return; }
-  elOut.textContent = '写入中…';
-  elOut.className = 'v';
+  var out = byId('objVal');
+  var v = (byId('objSet').value || '').trim();
+  if (!v) { out.textContent = '请填写写入值'; out.className = 'hint bad'; return; }
+  out.textContent = '写入中…';
+  out.className = 'hint';
   fetch('/api/can/set?idx=' + encodeURIComponent(objIdxVal()) + '&val=' + encodeURIComponent(v),
         { cache: 'no-store' })
     .then(function (r) { return r.json(); })
     .then(function (d) {
       if (!d.allowed) {
-        elOut.textContent = d.idx + ' 不在白名单，拒绝写入';
-        elOut.className = 'v bad';
+        out.textContent = d.idx + ' 不在白名单，拒绝写入';
+        out.className = 'hint bad';
       } else if (d.ok) {
-        elOut.textContent = d.idx + ' 写入成功：' + d.before + ' → ' + d.after;
-        elOut.className = 'v ok';
+        out.textContent = d.idx + ' 写入成功：' + d.before + ' → ' + d.after;
+        out.className = 'hint ok';
       } else {
-        elOut.textContent = d.idx + ' 写入失败（读回 ' + d.after + '）';
-        elOut.className = 'v bad';
+        out.textContent = d.idx + ' 写入失败（读回 ' + d.after + '）';
+        out.className = 'hint bad';
       }
       setTimeout(pollCan, 600);
     })
-    .catch(function () {
-      elOut.textContent = '请求失败';
-      elOut.className = 'v bad';
-    });
+    .catch(function () { out.textContent = '请求失败'; out.className = 'hint bad'; });
+}
+
+function readErr() {
+  var out = byId('errOut');
+  out.textContent = '读取中…';
+  out.className = 'hint';
+  fetch('/api/can/err', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d.count === 0) {
+        out.textContent = '没有历史故障';
+        out.className = 'hint ok';
+      } else if (d.count > 0) {
+        out.textContent = '历史故障 ' + d.count + ' 条：' + d.codes.join('  ');
+        out.className = 'hint warn';
+      } else {
+        out.textContent = '0x1003 读不到（驱动器可能不支持历史故障）';
+        out.className = 'hint warn';
+      }
+    })
+    .catch(function () { out.textContent = '读取失败'; out.className = 'hint bad'; });
 }
 
 poll();
 setInterval(poll, 500);
 pollCan();
 setInterval(pollCan, 400);
-scanPoll();          /* 页面刷新后把上次的扫描结果取回来 */
 </script>
 </body>
 </html>

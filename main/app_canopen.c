@@ -23,12 +23,24 @@ static canopen_status_t s_status;
 static SemaphoreHandle_t s_lock;
 static SemaphoreHandle_t s_bus_lock;
 static uint8_t s_node;
-static volatile canopen_cmd_t s_pending = CANOPEN_CMD_NONE;
 
-void app_canopen_request(canopen_cmd_t cmd)
+/* 命令队列（单槽）：HTTP 写，轮询任务取走执行 */
+static portMUX_TYPE s_cmd_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile canopen_cmd_t s_pending = CANOPEN_CMD_NONE;
+static volatile int32_t s_pending_arg = 0;
+
+/* 控制层状态：手动/自动、手动选择的运行模式、转矩模式超速保护 */
+static volatile uint8_t s_ctrl_mode = CANOPEN_CTRL_MANUAL;
+static volatile uint8_t s_manual_mode = (CAN_OPERATION_MODE == 4) ? 4 : 3;
+static volatile bool s_torque_guard = false;
+
+void app_canopen_request(canopen_cmd_t cmd, int32_t arg)
 {
     if (cmd != CANOPEN_CMD_NONE) {
+        portENTER_CRITICAL(&s_cmd_mux);
+        s_pending_arg = arg;
         s_pending = cmd;
+        portEXIT_CRITICAL(&s_cmd_mux);
     }
 }
 
@@ -155,7 +167,8 @@ static bool read_obj(uint8_t node, uint16_t index, uint8_t sub, uint32_t *value)
 }
 
 /* SDO 快速传输写对象，bytes 取 1/2/4 */
-static bool sdo_write_raw(uint8_t node, uint16_t index, uint8_t sub, uint32_t value, uint8_t bytes)
+static bool sdo_write_raw(uint8_t node, uint16_t index, uint8_t sub, uint32_t value,
+                          uint8_t bytes, uint32_t timeout_ms)
 {
     drain_rx();
 
@@ -179,7 +192,7 @@ static bool sdo_write_raw(uint8_t node, uint16_t index, uint8_t sub, uint32_t va
         return false;
     }
 
-    const int64_t deadline = esp_timer_get_time() + (int64_t)SDO_TIMEOUT_MS * 1000;
+    const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     while (esp_timer_get_time() < deadline) {
         can_frame_t rx;
         if (!app_can_receive(&rx, 10)) {
@@ -194,21 +207,34 @@ static bool sdo_write_raw(uint8_t node, uint16_t index, uint8_t sub, uint32_t va
             continue;
         }
 
-        return rx.data[0] == 0x60u;   /* 0x60 = 写成功，0x80 = abort */
+        if (rx.data[0] == 0x80u) {
+            ESP_LOGW(TAG, "SDO abort 写 0x%04X:%u code=0x%08X",
+                     (unsigned)index, (unsigned)sub,
+                     (unsigned)(rx.data[4] | ((uint32_t)rx.data[5] << 8) |
+                                ((uint32_t)rx.data[6] << 16) | ((uint32_t)rx.data[7] << 24)));
+            return false;
+        }
+        return rx.data[0] == 0x60u;   /* 0x60 = 写成功 */
     }
 
     return false;
 }
 
-static bool sdo_write(uint8_t node, uint16_t index, uint8_t sub, uint32_t value, uint8_t bytes)
+static bool sdo_write_long(uint8_t node, uint16_t index, uint8_t sub, uint32_t value,
+                           uint8_t bytes, uint32_t timeout_ms)
 {
     if (s_bus_lock == NULL ||
-        xSemaphoreTake(s_bus_lock, pdMS_TO_TICKS(500)) != pdTRUE) {
-        return sdo_write_raw(node, index, sub, value, bytes);
+        xSemaphoreTake(s_bus_lock, pdMS_TO_TICKS(timeout_ms + 500)) != pdTRUE) {
+        return sdo_write_raw(node, index, sub, value, bytes, timeout_ms);
     }
-    const bool ok = sdo_write_raw(node, index, sub, value, bytes);
+    const bool ok = sdo_write_raw(node, index, sub, value, bytes, timeout_ms);
     xSemaphoreGive(s_bus_lock);
     return ok;
+}
+
+static bool sdo_write(uint8_t node, uint16_t index, uint8_t sub, uint32_t value, uint8_t bytes)
+{
+    return sdo_write_long(node, index, sub, value, bytes, SDO_TIMEOUT_MS);
 }
 
 static uint16_t read_status(uint8_t node)
@@ -242,16 +268,18 @@ static bool control_word_step(uint8_t node, uint16_t cw,
 
 /*
  * CiA 402 使能：Shutdown -> SwitchOn -> EnableOperation
- * 先把目标速度清 0 再使能，使能瞬间电机不会动。
+ * 先把目标（速度/转矩）清 0 再使能，使能瞬间电机不会动。
+ * mode: 3 = 速度模式（0x60FF），4 = 转矩模式（0x6071）
  */
-static bool motor_enable(uint8_t node)
+static bool motor_enable(uint8_t node, uint8_t mode)
 {
     const uint16_t sw = read_status(node);
     if (sw == 0xFFFFu) {
         ESP_LOGE(TAG, "读状态字失败，放弃使能");
         return false;
     }
-    ESP_LOGI(TAG, "使能前 %s (0x%04X)", app_cia402_state_name(sw), (unsigned)sw);
+    ESP_LOGI(TAG, "使能前 %s (0x%04X)，模式 %s", app_cia402_state_name(sw), (unsigned)sw,
+             (mode == 4) ? "转矩" : "速度");
 
     if (app_cia402_faulted(sw)) {
         ESP_LOGW(TAG, "有故障，先发故障复位 0x0080");
@@ -259,19 +287,19 @@ static bool motor_enable(uint8_t node)
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 
-#if CAN_OPERATION_MODE == 4
-    /* 转矩模式：目标转矩先清 0，使能瞬间不会出力 */
-    if (!sdo_write(node, 0x6060, 0, 4, 1)) {
-        ESP_LOGW(TAG, "0x6060 写转矩模式失败，继续尝试");
+    if (mode == 4) {
+        /* 转矩模式：目标转矩先清 0，使能瞬间不会出力 */
+        if (!sdo_write(node, 0x6060, 0, 4, 1)) {
+            ESP_LOGW(TAG, "0x6060 写转矩模式失败，继续尝试");
+        }
+        sdo_write(node, 0x6071, 0, 0, 2);
+    } else {
+        /* 速度模式：目标速度先清 0 */
+        if (!sdo_write(node, 0x6060, 0, 3, 1)) {
+            ESP_LOGW(TAG, "0x6060 写速度模式失败，继续尝试");
+        }
+        sdo_write(node, 0x60FF, 0, 0, 4);
     }
-    sdo_write(node, 0x6071, 0, 0, 2);
-#else
-    /* 速度模式：目标速度先清 0 */
-    if (!sdo_write(node, 0x6060, 0, 3, 1)) {
-        ESP_LOGW(TAG, "0x6060 写速度模式失败，继续尝试");
-    }
-    sdo_write(node, 0x60FF, 0, 0, 4);
-#endif
 
     if (!control_word_step(node, CIA402_CW_SHUTDOWN, CIA402_ST_MASK,
                            CIA402_ST_READY_TO_SWITCH_ON, 300)) {
@@ -288,7 +316,7 @@ static bool motor_enable(uint8_t node)
         return false;
     }
 
-    ESP_LOGI(TAG, "已使能，目标速度 0，电机不应转动");
+    ESP_LOGI(TAG, "已使能（%s模式），目标为 0，电机不应转动", (mode == 4) ? "转矩" : "速度");
     return true;
 }
 
@@ -302,6 +330,30 @@ static bool motor_disable(uint8_t node)
     return ok;
 }
 
+/* 故障复位：写 0x6040=0x0080，确认状态字不再带 Fault */
+static bool motor_fault_reset(uint8_t node)
+{
+    const uint16_t sw = read_status(node);
+    if (sw == 0xFFFFu) {
+        ESP_LOGE(TAG, "读状态字失败，无法复位");
+        return false;
+    }
+    if (!app_cia402_faulted(sw)) {
+        ESP_LOGI(TAG, "当前无故障（%s），无需复位", app_cia402_state_name(sw));
+        return true;
+    }
+    if (!sdo_write(node, 0x6040, 0, CIA402_CW_FAULT_RESET, 2)) {
+        ESP_LOGE(TAG, "写故障复位 0x0080 失败");
+        return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(120));
+    const uint16_t sw2 = read_status(node);
+    const bool ok = (sw2 != 0xFFFFu) && !app_cia402_faulted(sw2);
+    ESP_LOGI(TAG, "故障复位后 %s (0x%04X)：%s", app_cia402_state_name(sw2),
+             (unsigned)sw2, ok ? "成功" : "失败");
+    return ok;
+}
+
 /*
  * 上电只打一次：把「不接动力线也能读」的关键信息列出来。
  * 0x6502 是标准对象「支持的驱动模式」位图，直接决定能不能用转矩模式。
@@ -312,14 +364,17 @@ static void boot_dump(uint8_t node)
 
     if (sdo_read(node, 0x6502, 0, &v)) {
         char modes[96] = {0};
-        if (v & (1u << 1))  strncat(modes, "PP ", sizeof(modes) - strlen(modes) - 1);
-        if (v & (1u << 3))  strncat(modes, "PV(速度) ", sizeof(modes) - strlen(modes) - 1);
-        if (v & (1u << 4))  strncat(modes, "TQ(转矩) ", sizeof(modes) - strlen(modes) - 1);
-        if (v & (1u << 6))  strncat(modes, "HM ", sizeof(modes) - strlen(modes) - 1);
-        if (v & (1u << 7))  strncat(modes, "IP ", sizeof(modes) - strlen(modes) - 1);
-        if (v & (1u << 8))  strncat(modes, "CSP ", sizeof(modes) - strlen(modes) - 1);
-        if (v & (1u << 9))  strncat(modes, "CSV ", sizeof(modes) - strlen(modes) - 1);
-        if (v & (1u << 10)) strncat(modes, "CST(转矩) ", sizeof(modes) - strlen(modes) - 1);
+        /* 位义见 DS402 0x6502：bit0=pp bit1=vl bit2=pv bit3=tq bit5=hm
+           bit6=ip bit7=csp bit8=csv bit9=cst（默认 0x3ED，即以上全支持） */
+        if (v & (1u << 0))  strncat(modes, "PP ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 1))  strncat(modes, "VL ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 2))  strncat(modes, "PV(速度) ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 3))  strncat(modes, "TQ(转矩) ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 5))  strncat(modes, "HM ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 6))  strncat(modes, "IP ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 7))  strncat(modes, "CSP ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 8))  strncat(modes, "CSV ", sizeof(modes) - strlen(modes) - 1);
+        if (v & (1u << 9))  strncat(modes, "CST(转矩) ", sizeof(modes) - strlen(modes) - 1);
         ESP_LOGI(TAG, "0x6502 支持模式 = 0x%08X  [%s]", (unsigned)v, modes);
     } else {
         ESP_LOGW(TAG, "0x6502 不支持（无法预知可用模式）");
@@ -344,46 +399,241 @@ static void boot_dump(uint8_t node)
     }
 }
 
+/*
+ * 写入电机铭牌参数和限流。
+ * 实测 0x6075/0x6076/0x6073 掉电不保存（驱动器会回到出厂默认 2120/2120/50000），
+ * 所以每次驱动器上线都要写一遍；0x6073 必须在 0x6075 写成铭牌值之后再换算。
+ */
+static void apply_motor_config(uint8_t node)
+{
+#if (CAN_MOTOR_RATED_CURRENT_MA > 0) || (CAN_MOTOR_RATED_TORQUE_MNM > 0)
+    {
+#if CAN_MOTOR_RATED_CURRENT_MA > 0
+        bool rated_ok = false;
+        for (int i = 0; i < 3 && !rated_ok; i++) {
+            uint32_t cur = 0;
+            if (sdo_write(node, 0x6075, 0, CAN_MOTOR_RATED_CURRENT_MA, 4) &&
+                sdo_read(node, 0x6075, 0, &cur) &&
+                cur == CAN_MOTOR_RATED_CURRENT_MA) {
+                rated_ok = true;
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(120));
+            }
+        }
+        ESP_LOGI(TAG, "额定电流 0x6075 = %u mA：%s",
+                 (unsigned)CAN_MOTOR_RATED_CURRENT_MA, rated_ok ? "成功" : "失败");
+#endif
+#if CAN_MOTOR_RATED_TORQUE_MNM > 0
+        bool torque_ok = false;
+        for (int i = 0; i < 3 && !torque_ok; i++) {
+            uint32_t cur = 0;
+            if (sdo_write(node, 0x6076, 0, CAN_MOTOR_RATED_TORQUE_MNM, 4) &&
+                sdo_read(node, 0x6076, 0, &cur) &&
+                cur == CAN_MOTOR_RATED_TORQUE_MNM) {
+                torque_ok = true;
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(120));
+            }
+        }
+        ESP_LOGI(TAG, "额定转矩 0x6076 = %u mNm：%s",
+                 (unsigned)CAN_MOTOR_RATED_TORQUE_MNM, torque_ok ? "成功" : "失败");
+#endif
+    }
+#endif
+
+#if CAN_MAX_CURRENT_MA > 0
+    {
+        uint32_t rated = 0;
+        bool have_rated = false;
+        for (int i = 0; i < 5 && !have_rated; i++) {
+            have_rated = sdo_read(node, 0x6075, 0, &rated) && rated > 0;
+            if (!have_rated) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+        }
+        if (have_rated) {
+            bool ok = false;
+            const uint32_t permille =
+                (uint32_t)(((uint64_t)CAN_MAX_CURRENT_MA * 1000ULL + rated / 2) / rated);
+            for (int i = 0; i < 3 && !ok; i++) {
+                uint32_t cur = 0;
+                if (sdo_write(node, 0x6073, 0, permille, 4) &&
+                    sdo_read(node, 0x6073, 0, &cur) &&
+                    cur == permille) {
+                    ok = true;
+                } else {
+                    vTaskDelay(pdMS_TO_TICKS(120));
+                }
+            }
+            ESP_LOGI(TAG, "限流 %u mA -> 0x6073=%u（0x6075 额定 %u mA 的千分比）：%s",
+                     (unsigned)CAN_MAX_CURRENT_MA, (unsigned)permille,
+                     (unsigned)rated, ok ? "成功" : "失败（需检查 0x6073）");
+        } else {
+            ESP_LOGW(TAG, "限流未设置：读不到 0x6075 额定电流");
+        }
+    }
+#endif
+}
+
 static void poll_task(void *arg)
 {
     const uint8_t node = (uint8_t)(uintptr_t)arg;
 
     ESP_LOGI(TAG, "轮询节点 %u，周期 %d ms", (unsigned)node, POLL_INTERVAL_MS);
     boot_dump(node);
+    apply_motor_config(node);
 
-#if CAN_MAX_CURRENT_MA > 0
-    /*
-     * 驱动器不支持标准保存，每次上电重写限流。
-     * 上电初期驱动器可能还没准备好，写失败就重试几次，并用读回值确认。
-     */
-    {
-        bool ok = false;
-        for (int i = 0; i < 3 && !ok; i++) {
-            uint32_t cur = 0;
-            if (sdo_write(node, 0x6073, 0, CAN_MAX_CURRENT_MA, 4) &&
-                sdo_read(node, 0x6073, 0, &cur) &&
-                cur == CAN_MAX_CURRENT_MA) {
-                ok = true;
-            } else {
-                vTaskDelay(pdMS_TO_TICKS(120));
-            }
-        }
-        ESP_LOGI(TAG, "限流设为 %u mA：%s",
-                 (unsigned)CAN_MAX_CURRENT_MA, ok ? "成功" : "失败（需检查 0x6073）");
-    }
-#endif
-
+    int64_t next_cfg_try_ms = 0;
     int64_t next_log = 0;
 
     while (1) {
-        /* 先执行登记的命令：使能/失能都在本任务里做，HTTP 只登记 */
-        const canopen_cmd_t cmd = s_pending;
+        /* 先执行登记的命令：全部在轮询任务里做，HTTP 只登记 */
+        canopen_cmd_t cmd;
+        int32_t arg;
+        portENTER_CRITICAL(&s_cmd_mux);
+        cmd = s_pending;
+        arg = s_pending_arg;
+        s_pending = CANOPEN_CMD_NONE;
+        portEXIT_CRITICAL(&s_cmd_mux);
+
         if (cmd != CANOPEN_CMD_NONE) {
-            s_pending = CANOPEN_CMD_NONE;
-            const char *name = (cmd == CANOPEN_CMD_ENABLE) ? "enable" : "disable";
-            const bool cmd_ok = (cmd == CANOPEN_CMD_ENABLE)
-                                ? motor_enable(node)
-                                : motor_disable(node);
+            const char *name = "none";
+            bool cmd_ok = false;
+
+            switch (cmd) {
+            case CANOPEN_CMD_ENABLE:
+                name = "enable";
+                if (s_ctrl_mode == CANOPEN_CTRL_MANUAL) {
+                    cmd_ok = motor_enable(node, s_manual_mode);
+                    if (cmd_ok) {
+                        s_torque_guard = false;
+                    }
+                } else {
+                    ESP_LOGW(TAG, "自动控制尚未接入，拒绝使能");
+                }
+                break;
+
+            case CANOPEN_CMD_DISABLE:
+                name = "disable";
+                cmd_ok = motor_disable(node);
+                s_torque_guard = false;
+                break;
+
+            case CANOPEN_CMD_FAULT_RESET:
+                name = "reset";
+                cmd_ok = motor_fault_reset(node);
+                break;
+
+            case CANOPEN_CMD_SELECT_SPEED:
+            case CANOPEN_CMD_SELECT_TORQUE: {
+                const uint8_t mode = (cmd == CANOPEN_CMD_SELECT_TORQUE) ? 4 : 3;
+                name = (mode == 4) ? "select_torque" : "select_speed";
+                if (s_ctrl_mode != CANOPEN_CTRL_MANUAL) {
+                    ESP_LOGW(TAG, "自动控制尚未接入，忽略模式切换");
+                    break;
+                }
+                /* 先失能再切模式，避免带负载运行时直接换模式；SDO 偶发超时就重试 */
+                motor_disable(node);
+                for (int i = 0; i < 3 && !cmd_ok; i++) {
+                    cmd_ok = sdo_write(node, 0x6060, 0, mode, 1);
+                    if (!cmd_ok) {
+                        vTaskDelay(pdMS_TO_TICKS(100));
+                    }
+                }
+                if (cmd_ok) {
+                    s_manual_mode = mode;
+                    s_torque_guard = false;
+                }
+                ESP_LOGI(TAG, "选择手动模式 %s：%s",
+                         (mode == 4) ? "转矩(0x6060=4)" : "速度(0x6060=3)",
+                         cmd_ok ? "成功" : "失败");
+                break;
+            }
+
+            case CANOPEN_CMD_SET_SPEED: {
+                name = "set_speed";
+                if (s_ctrl_mode == CANOPEN_CTRL_MANUAL) {
+                    const uint16_t sw = read_status(node);
+                    const bool enabled = (sw != 0xFFFFu) &&
+                        ((sw & CIA402_ST_MASK) == CIA402_ST_OPERATION_ENABLED);
+                    if (enabled || arg == 0) {
+                        cmd_ok = sdo_write(node, 0x60FF, 0, (uint32_t)arg, 4);
+                        ESP_LOGI(TAG, "目标速度 0x60FF = %ld counts/s（%.1f rpm）：%s",
+                                 (long)arg, (double)arg * 60.0 / (double)CAN_ENCODER_CPR,
+                                 cmd_ok ? "成功" : "失败");
+                    } else {
+                        ESP_LOGW(TAG, "电机未使能，忽略目标速度 %ld counts/s", (long)arg);
+                    }
+                }
+                break;
+            }
+
+            case CANOPEN_CMD_SET_TORQUE: {
+                name = "set_torque";
+                if (s_ctrl_mode == CANOPEN_CTRL_MANUAL) {
+                    const uint16_t sw = read_status(node);
+                    const bool enabled = (sw != 0xFFFFu) &&
+                        ((sw & CIA402_ST_MASK) == CIA402_ST_OPERATION_ENABLED);
+                    if (arg > 1000) arg = 1000;
+                    if (arg < -1000) arg = -1000;
+                    if (enabled || arg == 0) {
+                        cmd_ok = sdo_write(node, 0x6071, 0, (uint32_t)(arg & 0xFFFF), 2);
+                        if (cmd_ok) {
+                            s_torque_guard = false;
+                        }
+                        ESP_LOGI(TAG, "目标转矩 0x6071 = %ld‰：%s",
+                                 (long)arg, cmd_ok ? "成功" : "失败");
+                    } else {
+                        ESP_LOGW(TAG, "电机未使能，忽略目标转矩 %ld‰", (long)arg);
+                    }
+                }
+                break;
+            }
+
+            case CANOPEN_CMD_SET_ILIM: {
+                name = "set_ilim";
+                if (s_ctrl_mode != CANOPEN_CTRL_MANUAL) {
+                    break;
+                }
+                uint32_t rated = (uint32_t)s_status.rated_current;
+                if (rated == 0) {
+                    sdo_read(node, 0x6075, 0, &rated);
+                }
+                if (rated > 0) {
+                    if (arg < 100) arg = 100;
+                    if (arg > CAN_MAX_CURRENT_MA) arg = CAN_MAX_CURRENT_MA;
+                    const uint32_t permille =
+                        (uint32_t)(((uint64_t)(uint32_t)arg * 1000ULL + rated / 2) / rated);
+                    cmd_ok = sdo_write(node, 0x6073, 0, permille, 4);
+                    ESP_LOGI(TAG, "限流 %ld mA -> 0x6073 = %u：%s",
+                             (long)arg, (unsigned)permille, cmd_ok ? "成功" : "失败");
+                } else {
+                    ESP_LOGW(TAG, "设置限流失败：读不到 0x6075 额定电流");
+                }
+                break;
+            }
+
+            case CANOPEN_CMD_CTRL_MANUAL:
+                name = "manual";
+                s_ctrl_mode = CANOPEN_CTRL_MANUAL;
+                cmd_ok = true;
+                break;
+
+            case CANOPEN_CMD_CTRL_AUTO:
+                name = "auto";
+                /* 自动控制算法尚未接入：切自动前先失能，避免电机处于未知控制状态 */
+                if (s_ctrl_mode == CANOPEN_CTRL_MANUAL) {
+                    motor_disable(node);
+                }
+                s_ctrl_mode = CANOPEN_CTRL_AUTO;
+                s_torque_guard = false;
+                cmd_ok = true;
+                break;
+
+            default:
+                break;
+            }
+
             if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
                 s_status.last_cmd = name;
                 s_status.last_cmd_ok = cmd_ok ? 1 : -1;
@@ -395,17 +645,21 @@ static void poll_task(void *arg)
         canopen_status_t s;
         uint32_t v = 0;
 
-        s.online     = false;
-        s.statusword = 0;
-        s.position   = 0;
-        s.velocity   = 0;
-        s.current    = 0;
+        s.online        = false;
+        s.statusword    = 0;
+        s.position      = 0;
+        s.velocity      = 0;
+        s.current       = 0;
         s.torque_actual = 0;
         s.torque_rated  = 0;
         s.error_reg     = 0;
         s.rated_current = 0;
         s.bus_voltage   = 0;
-        s.error_code = 0;
+        s.error_code    = 0;
+        s.mode_display  = 0;
+        s.target_speed  = 0;
+        s.target_torque = 0;
+        s.max_current   = 0;
 
         bool ok = read_obj(node, 0x6041, 0, &v);
         if (ok) {
@@ -419,8 +673,44 @@ static void poll_task(void *arg)
             if (read_obj(node, 0x1001, 0, &v)) s.error_reg     = (uint16_t)(v & 0xFFFFu);
             if (read_obj(node, 0x6075, 0, &v)) s.rated_current = (int32_t)v;
             if (read_obj(node, 0x6079, 0, &v)) s.bus_voltage   = (int32_t)v;
-            if (read_obj(node, 0x603F, 0, &v)) s.error_code = (uint16_t)(v & 0xFFFFu);
+            if (read_obj(node, 0x603F, 0, &v)) s.error_code    = (uint16_t)(v & 0xFFFFu);
+            if (read_obj(node, 0x6061, 0, &v)) s.mode_display  = (uint8_t)(v & 0xFFu);
+            if (read_obj(node, 0x60FF, 0, &v)) s.target_speed  = (int32_t)v;
+            if (read_obj(node, 0x6071, 0, &v)) s.target_torque = (int32_t)(int16_t)(v & 0xFFFFu);
+            if (read_obj(node, 0x6073, 0, &v)) s.max_current   = (int32_t)v;
+
+            /* 转矩模式软件限速：空载恒转矩会一直加速到驱动器超速保护 */
+            if (s_ctrl_mode == CANOPEN_CTRL_MANUAL && s_manual_mode == 4 &&
+                !s_torque_guard &&
+                ((s.statusword & CIA402_ST_MASK) == CIA402_ST_OPERATION_ENABLED) &&
+                (s.velocity > CAN_TORQUE_SPEED_LIMIT_CS ||
+                 s.velocity < -CAN_TORQUE_SPEED_LIMIT_CS)) {
+                sdo_write(node, 0x6071, 0, 0, 2);
+                s_torque_guard = true;
+                ESP_LOGW(TAG, "转矩模式软件限速触发：vel=%ld counts/s 超过 %d rpm，已清零 0x6071",
+                         (long)s.velocity, CAN_TORQUE_SPEED_LIMIT_RPM);
+            }
         }
+
+#if CAN_MOTOR_RATED_CURRENT_MA > 0
+        /*
+         * ESP32 比驱动器先上电、或驱动器掉电重启时，开机写的铭牌参数会丢。
+         * 发现 0x6075 不是铭牌值时自动补写一遍（3 秒冷却，避免写失败时刷屏）。
+         */
+        if (ok && s.rated_current != CAN_MOTOR_RATED_CURRENT_MA) {
+            const int64_t now_ms = esp_timer_get_time() / 1000;
+            if (now_ms >= next_cfg_try_ms) {
+                next_cfg_try_ms = now_ms + 3000;
+                ESP_LOGW(TAG, "0x6075=%ld 不是铭牌值 %u，重新写入电机参数",
+                         (long)s.rated_current, (unsigned)CAN_MOTOR_RATED_CURRENT_MA);
+                apply_motor_config(node);
+            }
+        }
+#endif
+
+        s.ctrl_mode     = s_ctrl_mode;
+        s.selected_mode = s_manual_mode;
+        s.torque_guard  = s_torque_guard;
 
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
             s.online = ok;
@@ -430,8 +720,14 @@ static void poll_task(void *arg)
             } else {
                 s.age_ms = s_status.age_ms;
             }
-            s.ok_count  = s_status.ok_count + (ok ? 1u : 0u);
-            s.err_count = s_status.err_count + (ok ? 0u : 1u);
+            uint32_t ok_n = s_status.ok_count;
+            uint32_t err_n = s_status.err_count;
+            if (ok && !s_status.online) {
+                ok_n = 0;       /* 重新连上：清掉离线期间累计的失败次数 */
+                err_n = 0;
+            }
+            s.ok_count  = ok_n + (ok ? 1u : 0u);
+            s.err_count = err_n + (ok ? 0u : 1u);
             s.last_cmd    = s_status.last_cmd;
             s.last_cmd_ok = s_status.last_cmd_ok;
             s_status = s;
@@ -496,6 +792,10 @@ bool app_canopen_write_obj(uint16_t index, uint8_t sub, uint32_t value)
         bytes = 1;              /* 运行模式是 int8 */
     } else if (index == 0x6040) {
         bytes = 2;              /* 控制字是 uint16 */
+    }
+    if (index == 0x1010) {
+        /* 保存参数要擦写 Flash，驱动器应答比普通 SDO 慢，给 1.5 秒超时 */
+        return sdo_write_long(s_node, index, sub, value, bytes, 1500);
     }
     return sdo_write(s_node, index, sub, value, bytes);
 }

@@ -10,7 +10,6 @@
 #include "esp_timer.h"
 #include "esp_netif.h"
 #include "app_config.h"
-#include "app_led.h"
 #include "app_uwb.h"
 #include "app_neo.h"
 #include "app_canopen.h"
@@ -88,12 +87,10 @@ static esp_err_t state_handler(httpd_req_t *req)
     neo_json(neo_js, sizeof(neo_js), &neo);
     snprintf(buf, sizeof(buf),
              "{\"up\":%lld,\"heap\":%u,\"cli\":%d,"
-             "\"led\":%s,\"color\":\"%c\","
              "\"ip\":\"%s\","
              "\"dist\":%d,\"raw\":%d,\"snr\":%d,\"age\":%lld,\"frames\":%u,"
              "%s}",
              (long long)up_ms, (unsigned)esp_get_free_heap_size(), client_num,
-             app_led_is_on() ? "true" : "false", app_led_get_color(),
              s_sta_ip,
              app_uwb_dist_cm(), app_uwb_dist_raw(), app_uwb_snr_db(),
              (long long)age, (unsigned)app_uwb_frames(), neo_js);
@@ -105,7 +102,7 @@ static esp_err_t state_handler(httpd_req_t *req)
 /* 驱动器状态：只读缓存，不在 HTTP 回调里操作 CAN */
 static esp_err_t can_handler(httpd_req_t *req)
 {
-    static char buf[384];
+    static char buf[640];
     canopen_status_t s;
     app_canopen_get(&s);
     snprintf(buf, sizeof(buf),
@@ -113,7 +110,9 @@ static esp_err_t can_handler(httpd_req_t *req)
              "\"pos\":%ld,\"vel\":%ld,\"cur\":%ld,\"ec\":%u,"
              "\"i_rated\":%ld,\"vbus\":%ld,\"tq\":%ld,\"tq_rated\":%ld,\"ereg\":%u,"
              "\"age\":%lld,\"ok\":%u,\"err\":%u,"
-             "\"cmd\":\"%s\",\"cmd_ok\":%d}",
+             "\"cmd\":\"%s\",\"cmd_ok\":%d,"
+             "\"ctrl\":%u,\"sel\":%u,\"md\":%u,"
+             "\"tspd\":%ld,\"ttq\":%ld,\"imax\":%ld,\"guard\":%s}",
              (unsigned)CAN_NODE_ID, (unsigned)CAN_BAUD,
              s.online ? "true" : "false",
              app_canopen_state(s.statusword), (unsigned)s.statusword,
@@ -123,7 +122,10 @@ static esp_err_t can_handler(httpd_req_t *req)
              (long)s.torque_actual, (long)s.torque_rated, (unsigned)s.error_reg,
              (long long)s.age_ms,
              (unsigned)s.ok_count, (unsigned)s.err_count,
-             s.last_cmd ? s.last_cmd : "", s.last_cmd_ok);
+             s.last_cmd ? s.last_cmd : "", s.last_cmd_ok,
+             (unsigned)s.ctrl_mode, (unsigned)s.selected_mode, (unsigned)s.mode_display,
+             (long)s.target_speed, (long)s.target_torque, (long)s.max_current,
+             s.torque_guard ? "true" : "false");
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
@@ -169,9 +171,11 @@ static esp_err_t can_obj_handler(httpd_req_t *req)
 static esp_err_t can_set_handler(httpd_req_t *req)
 {
     static const uint16_t kAllowed[] = {
-        0x6073,   /* 最大电流 */
-        0x6072,   /* 最大转矩 */
-        0x6071,   /* 目标转矩 */
+        0x6073,   /* 最大电流（0x6075 的千分比） */
+        0x6072,   /* 最大转矩（0x6076 的千分比） */
+        0x6071,   /* 目标转矩（0x6076 的千分比） */
+        0x6075,   /* 电机额定电流（mA），写 10400 按铭牌 10.4A */
+        0x6076,   /* 电机额定转矩（mNm），写 1270 按铭牌 1.27N·m */
         0x60FF,   /* 目标速度 */
         0x6060,   /* 运行模式 */
         0x6040,   /* 控制字 */
@@ -291,38 +295,47 @@ static esp_err_t can_err_handler(httpd_req_t *req)
     return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
 }
 
-/* 登记使能/失能命令，真正执行在 CAN 轮询任务里 */
+/* 登记高层控制命令，真正执行在 CAN 轮询任务里；val 为可选参数 */
 static esp_err_t can_cmd_handler(httpd_req_t *req)
 {
-    char query[48] = {0};
-    char val[16];
+    char query[96] = {0};
+    char op[24] = {0};
 
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
-        httpd_query_key_value(query, "do", val, sizeof(val)) == ESP_OK) {
-        if (strcmp(val, "enable") == 0) {
-            app_canopen_request(CANOPEN_CMD_ENABLE);
-        } else if (strcmp(val, "disable") == 0) {
-            app_canopen_request(CANOPEN_CMD_DISABLE);
+        httpd_query_key_value(query, "do", op, sizeof(op)) == ESP_OK) {
+        char arg_s[24] = {0};
+        int32_t arg = 0;
+        if (httpd_query_key_value(query, "val", arg_s, sizeof(arg_s)) == ESP_OK) {
+            arg = (int32_t)strtol(arg_s, NULL, 0);
         }
-        ESP_LOGI(TAG, "can cmd -> %s", val);
+
+        if (strcmp(op, "enable") == 0) {
+            app_canopen_request(CANOPEN_CMD_ENABLE, 0);
+        } else if (strcmp(op, "disable") == 0) {
+            app_canopen_request(CANOPEN_CMD_DISABLE, 0);
+        } else if (strcmp(op, "reset") == 0) {
+            app_canopen_request(CANOPEN_CMD_FAULT_RESET, 0);
+        } else if (strcmp(op, "mode_speed") == 0) {
+            app_canopen_request(CANOPEN_CMD_SELECT_SPEED, 0);
+        } else if (strcmp(op, "mode_torque") == 0) {
+            app_canopen_request(CANOPEN_CMD_SELECT_TORQUE, 0);
+        } else if (strcmp(op, "speed") == 0) {
+            app_canopen_request(CANOPEN_CMD_SET_SPEED, arg);
+        } else if (strcmp(op, "torque") == 0) {
+            app_canopen_request(CANOPEN_CMD_SET_TORQUE, arg);
+        } else if (strcmp(op, "ilim") == 0) {
+            app_canopen_request(CANOPEN_CMD_SET_ILIM, arg);
+        } else if (strcmp(op, "manual") == 0) {
+            app_canopen_request(CANOPEN_CMD_CTRL_MANUAL, 0);
+        } else if (strcmp(op, "auto") == 0) {
+            app_canopen_request(CANOPEN_CMD_CTRL_AUTO, 0);
+        } else {
+            ESP_LOGW(TAG, "未知 can cmd: %s", op);
+        }
+        ESP_LOGI(TAG, "can cmd -> %s (arg=%ld)", op, (long)arg);
     }
 
     return can_handler(req);
-}
-
-static esp_err_t led_handler(httpd_req_t *req)
-{
-    char query[48] = {0};
-    char val[8];
-    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
-        if (httpd_query_key_value(query, "on", val, sizeof(val)) == ESP_OK)
-            app_led_set_on(val[0] == '1');
-        if (httpd_query_key_value(query, "c", val, sizeof(val)) == ESP_OK)
-            app_led_set_color(val[0]);
-        ESP_LOGI(TAG, "led -> %s color=%c", app_led_is_on() ? "ON" : "OFF", app_led_get_color());
-    }
-    app_led_flush();
-    return state_handler(req);
 }
 
 static esp_err_t favicon_handler(httpd_req_t *req)
@@ -341,9 +354,6 @@ static const httpd_uri_t uri_favicon = {
 };
 static const httpd_uri_t uri_state = {
     .uri = "/api/state", .method = HTTP_GET, .handler = state_handler,
-};
-static const httpd_uri_t uri_led = {
-    .uri = "/api/led", .method = HTTP_GET, .handler = led_handler,
 };
 static const httpd_uri_t uri_can = {
     .uri = "/api/can", .method = HTTP_GET, .handler = can_handler,
@@ -426,12 +436,11 @@ static void start_webserver(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 16;   /* 默认 8 个槽不够：现在注册了 10 个接口 */
+    cfg.max_uri_handlers = 16;   /* 默认 8 个槽不够：现在注册了 9 个接口 */
     httpd_handle_t server = NULL;
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     httpd_register_uri_handler(server, &uri_root);
     httpd_register_uri_handler(server, &uri_state);
-    httpd_register_uri_handler(server, &uri_led);
     httpd_register_uri_handler(server, &uri_can);
     httpd_register_uri_handler(server, &uri_can_cmd);
     httpd_register_uri_handler(server, &uri_can_obj);

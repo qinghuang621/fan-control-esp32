@@ -6,7 +6,6 @@
 #include "app_can.h"
 #include "app_canopen.h"
 #include "app_neo.h"
-#include "app_led.h"
 #include "app_uwb.h"
 #include "app_web.h"
 
@@ -20,9 +19,6 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
-
-    app_led_init();
-    app_led_selftest();
 
     if (app_can_init(CAN_BAUD) == ESP_OK) {
         app_canopen_start(CAN_NODE_ID);
